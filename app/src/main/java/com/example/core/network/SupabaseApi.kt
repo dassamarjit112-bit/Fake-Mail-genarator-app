@@ -1,0 +1,161 @@
+package com.example.core.network
+
+import com.example.core.data.UserEntity
+import com.example.core.data.InboxEntity
+import com.example.core.data.MessageEntity
+import okhttp3.OkHttpClient
+import okhttp3.logging.HttpLoggingInterceptor
+import retrofit2.Retrofit
+import retrofit2.converter.moshi.MoshiConverterFactory
+import retrofit2.http.*
+
+interface SupabaseApi {
+    @GET("rest/v1/users")
+    suspend fun getUser(
+        @Query("device_token") deviceToken: String,
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String
+    ): List<UserEntity>
+
+    @POST("rest/v1/users")
+    suspend fun createUser(
+        @Body user: UserEntity,
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String,
+        @Header("Prefer") prefer: String = "return=representation"
+    ): retrofit2.Response<List<UserEntity>>
+
+    @PATCH("rest/v1/users")
+    suspend fun updateUsername(
+        @Query("id") idFilter: String, // format: "eq.UUID"
+        @Body updates: Map<String, String>,
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String
+    )
+
+    @GET("rest/v1/inboxes")
+    suspend fun getInboxes(
+        @Query("user_id") userIdFilter: String, // format: "eq.UUID"
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String
+    ): List<InboxEntity>
+
+    @GET("rest/v1/inboxes")
+    suspend fun getInboxesByAddress(
+        @Query("email_address") emailAddressFilter: String, // format: "eq.address"
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String
+    ): List<InboxEntity>
+
+    @POST("rest/v1/inboxes")
+    suspend fun createInbox(
+        @Body inbox: InboxEntity,
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String,
+        @Header("Prefer") prefer: String = "return=representation"
+    ): retrofit2.Response<List<InboxEntity>>
+
+    @PATCH("rest/v1/inboxes")
+    suspend fun updateInboxOwner(
+        @Query("id") inboxIdFilter: String, // format: "eq.UUID"
+        @Body updates: Map<String, String>, // e.g. mapOf("user_id" to "new_owner_id")
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String
+    )
+
+    @GET("rest/v1/users")
+    suspend fun getAllUsers(
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String
+    ): List<UserEntity>
+
+    @GET("rest/v1/users")
+    suspend fun searchUsers(
+        @Query("username") usernameQuery: String, // format: "ilike.%searchTerm%" or "eq.username"
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String
+    ): List<UserEntity>
+
+    @GET("rest/v1/messages")
+    suspend fun getMessages(
+        @Query("inbox_id") inboxIdFilter: String, // format: "eq.UUID"
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String
+    ): List<MessageEntity>
+
+    @POST("rest/v1/messages")
+    suspend fun createMessage(
+        @Body message: MessageEntity,
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String,
+        @Header("Prefer") prefer: String = "return=representation"
+    ): retrofit2.Response<List<MessageEntity>>
+
+    @POST("rest/v1/rpc/transfer_mailbox_ownership")
+    suspend fun transferMailboxOwnershipRpc(
+        @Body payload: Map<String, String>,
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String
+    ): retrofit2.Response<Unit>
+
+    @POST("auth/v1/otp")
+    suspend fun sendOtp(
+        @Body request: SupabaseOtpRequest,
+        @Header("apikey") apiKey: String
+    ): retrofit2.Response<Unit>
+
+    @POST("auth/v1/verify")
+    suspend fun verifyOtp(
+        @Body request: SupabaseVerifyRequest,
+        @Header("apikey") apiKey: String
+    ): retrofit2.Response<SupabaseAuthResponse>
+
+    companion object {
+        fun createService(baseUrl: String): SupabaseApi {
+            val cleanUrl = if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"
+            
+            val logging = HttpLoggingInterceptor().apply {
+                level = HttpLoggingInterceptor.Level.HEADERS
+            }
+            
+            val client = OkHttpClient.Builder()
+                .addInterceptor(logging)
+                .build()
+
+            return Retrofit.Builder()
+                .baseUrl(cleanUrl)
+                .addConverterFactory(MoshiConverterFactory.create())
+                .client(client)
+                .build()
+                .create(SupabaseApi::class.java)
+        }
+    }
+}
+
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class SupabaseOtpRequest(
+    val email: String,
+    @com.squareup.moshi.Json(name = "create_user") val createUser: Boolean = true
+)
+
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class SupabaseVerifyRequest(
+    val email: String,
+    val token: String,
+    val type: String = "email"
+)
+
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class SupabaseAuthResponse(
+    @com.squareup.moshi.Json(name = "access_token") val accessToken: String?,
+    @com.squareup.moshi.Json(name = "refresh_token") val refreshToken: String?,
+    @com.squareup.moshi.Json(name = "expires_in") val expiresIn: Long?,
+    val user: SupabaseUser?
+)
+
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class SupabaseUser(
+    val id: String,
+    val email: String?
+)
+

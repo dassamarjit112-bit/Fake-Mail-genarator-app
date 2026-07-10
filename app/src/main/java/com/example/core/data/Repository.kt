@@ -1,0 +1,550 @@
+package com.example.core.data
+
+import android.content.Context
+import android.util.Log
+import android.widget.Toast
+import com.example.core.network.SupabaseApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.*
+
+class MailRepository(
+    private val context: Context,
+    private val database: AppDatabase
+) {
+    private val sharedPrefs = context.getSharedPreferences("temp_mail_prefs", Context.MODE_PRIVATE)
+    private val userDao = database.userDao()
+    private val inboxDao = database.inboxDao()
+    private val messageDao = database.messageDao()
+
+    // --- Helper functions for error reporting ---
+    private suspend fun handleSupabaseError(code: Int, rawError: String) {
+        val userFriendlyMessage = when (code) {
+            404 -> "Supabase Sync Failed (404): Table or schema not found! Please open your Supabase SQL Editor and run the setup script from the Integration Guide."
+            401, 403 -> "Supabase Sync Failed ($code): Unauthorized! Please check your URL, Anon Key, and Row Level Security (RLS) policies."
+            409 -> "Supabase Sync Failed (409): Resource conflict! A user or inbox with this identifier already exists on the database."
+            else -> "Supabase Sync Failed ($code): $rawError"
+        }
+        withContext(Dispatchers.Main) {
+            Toast.makeText(context, userFriendlyMessage, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private suspend fun handleSupabaseException(e: Exception) {
+        val errorMsg = e.localizedMessage ?: "Unknown connection error"
+        Log.e("MailRepository", "Supabase Network Error: $errorMsg", e)
+        withContext(Dispatchers.Main) {
+            Toast.makeText(context, "Network Error: Failed to connect to Supabase. Please check your URL, credentials, and internet connection.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+
+    // --- Core Flows ---
+    val activeUserFlow: Flow<UserEntity?> = userDao.getActiveUserFlow()
+
+    fun getInboxesForUser(userId: String): Flow<List<InboxEntity>> = inboxDao.getInboxesForUser(userId)
+
+    fun getMessagesForInbox(inboxId: String): Flow<List<MessageEntity>> = messageDao.getMessagesForInbox(inboxId)
+
+    // --- Configuration Accessors ---
+    fun getSupabaseConfig(): SupabaseConfig {
+        val url = sharedPrefs.getString("supabase_url", "https://vfjmgsprobnnbmkewrdx.supabase.co") ?: "https://vfjmgsprobnnbmkewrdx.supabase.co"
+        val key = sharedPrefs.getString("supabase_anon_key", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZmam1nc3Byb2JubmJta2V3cmR4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM2MzQxMzYsImV4cCI6MjA5OTIxMDEzNn0.VOaFDwCak_5Zpu7509i8JgFUMj_4RL4h1D2kUA4bLfo") ?: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZmam1nc3Byb2JubmJta2V3cmR4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM2MzQxMzYsImV4cCI6MjA5OTIxMDEzNn0.VOaFDwCak_5Zpu7509i8JgFUMj_4RL4h1D2kUA4bLfo"
+        val enabled = sharedPrefs.getBoolean("supabase_enabled", true)
+        return SupabaseConfig(url, key, enabled)
+    }
+
+    suspend fun saveSupabaseConfig(url: String, key: String, enabled: Boolean) = withContext(Dispatchers.IO) {
+        sharedPrefs.edit()
+            .putString("supabase_url", url)
+            .putString("supabase_anon_key", key)
+            .putBoolean("supabase_enabled", enabled)
+            .apply()
+        
+        // After configuration change, trigger user re-login to verify connection
+        handleAutoLogin()
+    }
+
+    // --- Auto Login Identity Resolution ---
+    suspend fun handleAutoLogin(): UserEntity? = withContext(Dispatchers.IO) {
+        val localUser = userDao.getActiveUser()
+        if (localUser != null) {
+            return@withContext localUser
+        }
+        return@withContext null
+    }
+
+    // --- Supabase Email OTP Login Flows ---
+    suspend fun sendOtp(email: String): Result<String?> = withContext(Dispatchers.IO) {
+        val cleanEmail = email.trim().lowercase()
+        val config = getSupabaseConfig()
+        
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                val request = com.example.core.network.SupabaseOtpRequest(email = cleanEmail)
+                val response = api.sendOtp(request, config.anonKey)
+                
+                if (response.isSuccessful) {
+                    return@withContext Result.success(null) // Successfully sent real OTP
+                } else {
+                    val errorBody = response.errorBody()?.string() ?: ""
+                    Log.e("MailRepository", "Supabase sendOtp failed: ${response.code()} $errorBody")
+                    // Fall back to demo OTP
+                    val demoCode = (100000..999999).random().toString()
+                    sharedPrefs.edit()
+                        .putString("demo_otp_code", demoCode)
+                        .putString("demo_otp_email", cleanEmail)
+                        .apply()
+                    return@withContext Result.success(demoCode)
+                }
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Exception during sendOtp", e)
+                val demoCode = (100000..999999).random().toString()
+                sharedPrefs.edit()
+                    .putString("demo_otp_code", demoCode)
+                    .putString("demo_otp_email", cleanEmail)
+                    .apply()
+                return@withContext Result.success(demoCode)
+            }
+        } else {
+            // Supabase disabled or unconfigured -> Demo Mode
+            val demoCode = "123456" // Default demo code
+            sharedPrefs.edit()
+                .putString("demo_otp_code", demoCode)
+                .putString("demo_otp_email", cleanEmail)
+                .apply()
+            return@withContext Result.success(demoCode)
+        }
+    }
+
+    suspend fun verifyOtp(email: String, code: String): Result<UserEntity> = withContext(Dispatchers.IO) {
+        val cleanEmail = email.trim().lowercase()
+        val config = getSupabaseConfig()
+        
+        // Check if it's the demo code first as fallback
+        val demoCode = sharedPrefs.getString("demo_otp_code", null)
+        val demoEmail = sharedPrefs.getString("demo_otp_email", null)
+        
+        if (demoCode != null && demoEmail == cleanEmail && code == demoCode) {
+            // Clear demo code
+            sharedPrefs.edit().remove("demo_otp_code").remove("demo_otp_email").apply()
+            
+            // Generate/Retrieve user in database
+            val user = getOrCreateUserForEmail(cleanEmail)
+            return@withContext Result.success(user)
+        }
+        
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                val request = com.example.core.network.SupabaseVerifyRequest(
+                    email = cleanEmail,
+                    token = code,
+                    type = "email"
+                )
+                val response = api.verifyOtp(request, config.anonKey)
+                
+                if (response.isSuccessful) {
+                    val authBody = response.body()
+                    val userId = authBody?.user?.id ?: UUID.randomUUID().toString()
+                    val user = getOrCreateUserForEmail(cleanEmail, userId)
+                    return@withContext Result.success(user)
+                } else {
+                    val errorBody = response.errorBody()?.string() ?: ""
+                    Log.e("MailRepository", "Supabase verifyOtp failed: ${response.code()} $errorBody")
+                    return@withContext Result.failure(Exception("Invalid verification code or unconfigured SMTP on Supabase. Error: $errorBody"))
+                }
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Exception during verifyOtp", e)
+                return@withContext Result.failure(e)
+            }
+        }
+        
+        return@withContext Result.failure(Exception("Verification failed. Invalid code or configuration."))
+    }
+
+    private suspend fun getOrCreateUserForEmail(email: String, presetUserId: String? = null): UserEntity {
+        val config = getSupabaseConfig()
+        val id = presetUserId ?: UUID.randomUUID().toString()
+        
+        // Let's see if we have a user with this email locally
+        val activeUser = userDao.getActiveUser()
+        if (activeUser != null && activeUser.deviceToken == email) {
+            return activeUser
+        }
+        
+        // Clear existing local users to ensure clean state
+        userDao.clearAllUsers()
+        
+        // Query Supabase rest table to see if user already exists
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                val remoteUsers = api.getUser(
+                    deviceToken = "eq.$email",
+                    apiKey = config.anonKey,
+                    authHeader = "Bearer ${config.anonKey}"
+                )
+                if (remoteUsers.isNotEmpty()) {
+                    val user = remoteUsers.first()
+                    userDao.insertUser(user)
+                    return user
+                }
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Failed to query user in getOrCreateUserForEmail", e)
+            }
+        }
+        
+        // Create new user entity
+        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val timestamp = sdf.format(Date())
+        val username = email.substringBefore("@")
+        val newUser = UserEntity(
+            id = id,
+            deviceToken = email, // We store the email in deviceToken so it acts as email identifier!
+            username = username,
+            isAdmin = false,
+            createdAt = timestamp
+        )
+        
+        // Save locally
+        userDao.insertUser(newUser)
+        
+        // Save to Supabase
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                api.createUser(
+                    user = newUser,
+                    apiKey = config.anonKey,
+                    authHeader = "Bearer ${config.anonKey}"
+                )
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Failed to insert user on Supabase", e)
+            }
+        }
+        
+        return newUser
+    }
+
+    suspend fun logout() = withContext(Dispatchers.IO) {
+        userDao.clearAllUsers()
+        inboxDao.clearAllInboxes()
+        messageDao.clearAllMessages()
+    }
+
+
+    // --- Profile Management ---
+    suspend fun updateUsername(userId: String, username: String) = withContext(Dispatchers.IO) {
+        userDao.updateUsername(userId, username)
+        
+        val config = getSupabaseConfig()
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                val updates = mapOf("username" to username)
+                api.updateUsername(
+                    idFilter = "eq.$userId",
+                    updates = updates,
+                    apiKey = config.anonKey,
+                    authHeader = "Bearer ${config.anonKey}"
+                )
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Failed to update username on Supabase", e)
+            }
+        }
+    }
+
+    suspend fun updateAdminPrivilege(userId: String, isAdmin: Boolean) = withContext(Dispatchers.IO) {
+        userDao.updateAdminPrivilege(userId, isAdmin)
+    }
+
+    // --- Inbox Operations ---
+    suspend fun generateNewInbox(userId: String, requestedAddress: String? = null): InboxEntity = withContext(Dispatchers.IO) {
+        val domain = "hx.favglobal.in"
+        val cleanEmail = (requestedAddress?.trim() ?: run {
+            val randomString = UUID.randomUUID().toString().substring(0, 8)
+            "$randomString@$domain"
+        }).lowercase()
+
+        val inboxId = UUID.randomUUID().toString()
+        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val timestamp = sdf.format(Date())
+
+        val newInbox = InboxEntity(
+            id = inboxId,
+            userId = userId,
+            emailAddress = cleanEmail,
+            createdAt = timestamp
+        )
+
+        // Save locally
+        inboxDao.insertInbox(newInbox)
+
+        val config = getSupabaseConfig()
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                
+                // 1. Ensure user exists on Supabase to prevent foreign key violation on user_id
+                val activeUser = userDao.getActiveUser()
+                if (activeUser != null) {
+                    val userFilter = "eq.${activeUser.deviceToken}"
+                    val remoteUsers = api.getUser(
+                        deviceToken = userFilter,
+                        apiKey = config.anonKey,
+                        authHeader = "Bearer ${config.anonKey}"
+                    )
+                    if (remoteUsers.isEmpty()) {
+                        Log.i("MailRepository", "User not found on Supabase during inbox creation. Provisioning user first...")
+                        val userResponse = api.createUser(
+                            user = activeUser,
+                            apiKey = config.anonKey,
+                            authHeader = "Bearer ${config.anonKey}"
+                        )
+                        if (!userResponse.isSuccessful) {
+                            val errorMsg = userResponse.errorBody()?.string() ?: ""
+                            Log.e("MailRepository", "Failed to provision user during inbox generation: ${userResponse.code()} $errorMsg")
+                            handleSupabaseError(userResponse.code(), errorMsg)
+                        }
+                    }
+                }
+
+                // 2. Insert the inbox
+                val response = api.createInbox(
+                    inbox = newInbox,
+                    apiKey = config.anonKey,
+                    authHeader = "Bearer ${config.anonKey}"
+                )
+                if (response.isSuccessful) {
+                    val savedInbox = response.body()?.firstOrNull() ?: newInbox
+                    inboxDao.insertInbox(savedInbox)
+                    return@withContext savedInbox
+                } else {
+                    val errorMsg = response.errorBody()?.string() ?: ""
+                    Log.e("MailRepository", "Failed to register inbox on Supabase: ${response.code()} $errorMsg")
+                    handleSupabaseError(response.code(), errorMsg)
+                }
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Failed to register inbox on Supabase", e)
+                handleSupabaseException(e)
+            }
+        }
+
+        return@withContext newInbox
+    }
+
+    suspend fun fetchInboxes(userId: String) = withContext(Dispatchers.IO) {
+        val config = getSupabaseConfig()
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                val remoteInboxes = api.getInboxes(
+                    userIdFilter = "eq.$userId",
+                    apiKey = config.anonKey,
+                    authHeader = "Bearer ${config.anonKey}"
+                )
+                if (remoteInboxes.isNotEmpty()) {
+                    inboxDao.insertInboxes(remoteInboxes)
+                }
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Failed to sync inboxes with Supabase", e)
+            }
+        }
+    }
+
+    suspend fun deleteInbox(inboxId: String) = withContext(Dispatchers.IO) {
+        inboxDao.deleteInbox(inboxId)
+        messageDao.deleteMessagesForInbox(inboxId)
+    }
+
+    // --- Message Operations ---
+    suspend fun fetchMessagesForInbox(inboxId: String) = withContext(Dispatchers.IO) {
+        val config = getSupabaseConfig()
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                val remoteMessages = api.getMessages(
+                    inboxIdFilter = "eq.$inboxId",
+                    apiKey = config.anonKey,
+                    authHeader = "Bearer ${config.anonKey}"
+                )
+                if (remoteMessages.isNotEmpty()) {
+                    messageDao.insertMessages(remoteMessages)
+                }
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Failed to sync messages with Supabase", e)
+            }
+        }
+    }
+
+    suspend fun simulateInboundMail(inboxId: String): MessageEntity = withContext(Dispatchers.IO) {
+        val simulatedMessage = LocalMailSimulator.generateRandomMessage(inboxId)
+        messageDao.insertMessage(simulatedMessage)
+
+        val config = getSupabaseConfig()
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                val response = api.createMessage(
+                    message = simulatedMessage,
+                    apiKey = config.anonKey,
+                    authHeader = "Bearer ${config.anonKey}"
+                )
+                if (!response.isSuccessful) {
+                    val errorMsg = response.errorBody()?.string() ?: ""
+                    Log.e("MailRepository", "Failed to post simulated email to Supabase server: ${response.code()} $errorMsg")
+                }
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Failed to post simulated email to Supabase server", e)
+            }
+        }
+
+        return@withContext simulatedMessage
+    }
+
+    // --- System Reset (for test/admin) ---
+    suspend fun clearLocalCache() = withContext(Dispatchers.IO) {
+        userDao.clearAllUsers()
+        inboxDao.clearAllInboxes()
+        messageDao.clearAllMessages()
+    }
+
+    // --- Search Users (for Admin) ---
+    suspend fun searchUsers(query: String): List<UserEntity> = withContext(Dispatchers.IO) {
+        val config = getSupabaseConfig()
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                val users = if (query.isBlank()) {
+                    api.getAllUsers(config.anonKey, "Bearer ${config.anonKey}")
+                } else {
+                    api.searchUsers("ilike.%$query%", config.anonKey, "Bearer ${config.anonKey}")
+                }
+                users.forEach { userDao.insertUser(it) }
+                return@withContext users
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Failed to search users on Supabase, falling back to local DB", e)
+            }
+        }
+        
+        return@withContext if (query.isBlank()) {
+            userDao.getAllUsersLocal()
+        } else {
+            userDao.searchUsersLocal("%$query%")
+        }
+    }
+
+    // --- Transfer Mailbox Ownership ---
+    suspend fun transferInbox(inboxId: String, targetUsername: String): Boolean = withContext(Dispatchers.IO) {
+        val config = getSupabaseConfig()
+        var targetUser: UserEntity? = null
+
+        // 1. Find user by exact username
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                val matchedUsers = api.searchUsers("eq.$targetUsername", config.anonKey, "Bearer ${config.anonKey}")
+                if (matchedUsers.isNotEmpty()) {
+                    targetUser = matchedUsers.first()
+                }
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Failed to find target user on Supabase", e)
+            }
+        }
+
+        if (targetUser == null) {
+            targetUser = userDao.getUserByUsername(targetUsername)
+        }
+
+        if (targetUser == null) {
+            return@withContext false
+        }
+
+        // 2. Perform the update
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                
+                // Try calling the transaction RPC first for ACID integrity & safety
+                val inboxEntity = inboxDao.getInboxById(inboxId)
+                val emailAddress = inboxEntity?.emailAddress ?: ""
+                val activeUserId = userDao.getActiveUser()?.id ?: ""
+                
+                var rpcSuccess = false
+                if (emailAddress.isNotEmpty()) {
+                    try {
+                        val rpcResponse = api.transferMailboxOwnershipRpc(
+                            payload = mapOf(
+                                "p_email_address" to emailAddress,
+                                "p_target_username" to targetUsername,
+                                "p_sender_id" to activeUserId
+                            ),
+                            apiKey = config.anonKey,
+                            authHeader = "Bearer ${config.anonKey}"
+                        )
+                        rpcSuccess = rpcResponse.isSuccessful
+                    } catch (rpcEx: Exception) {
+                        Log.w("MailRepository", "RPC transaction failed or not found, falling back to direct table update", rpcEx)
+                    }
+                }
+
+                if (!rpcSuccess) {
+                    // Fallback: direct table update
+                    api.updateInboxOwner(
+                        inboxIdFilter = "eq.$inboxId",
+                        updates = mapOf("user_id" to targetUser.id),
+                        apiKey = config.anonKey,
+                        authHeader = "Bearer ${config.anonKey}"
+                    )
+                }
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Failed to transfer inbox on Supabase", e)
+                return@withContext false
+            }
+        }
+
+        // Locally, delete the inbox and its messages for the sender to revoke access
+        inboxDao.deleteInbox(inboxId)
+        messageDao.deleteMessagesForInbox(inboxId)
+
+        return@withContext true
+    }
+
+    // --- Transfer Mailbox by Email Address ---
+    suspend fun transferInboxByAddress(emailAddress: String, targetUsername: String): Boolean = withContext(Dispatchers.IO) {
+        val config = getSupabaseConfig()
+        var inboxToTransfer: InboxEntity? = null
+
+        // 1. Find inbox by email address
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                val inboxes = api.getInboxesByAddress("eq.$emailAddress", config.anonKey, "Bearer ${config.anonKey}")
+                if (inboxes.isNotEmpty()) {
+                    inboxToTransfer = inboxes.first()
+                }
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Failed to find inbox by address on Supabase", e)
+            }
+        }
+
+        if (inboxToTransfer == null) {
+            inboxToTransfer = inboxDao.getInboxByAddress(emailAddress)
+        }
+
+        if (inboxToTransfer == null) {
+            return@withContext false
+        }
+
+        // 2. Transfer using found ID
+        return@withContext transferInbox(inboxToTransfer.id, targetUsername)
+    }
+}

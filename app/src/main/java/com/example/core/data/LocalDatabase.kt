@@ -1,0 +1,113 @@
+package com.example.core.data
+
+import android.content.Context
+import androidx.room.*
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface UserDao {
+    @Query("SELECT * FROM users LIMIT 1")
+    fun getActiveUserFlow(): Flow<UserEntity?>
+
+    @Query("SELECT * FROM users LIMIT 1")
+    suspend fun getActiveUser(): UserEntity?
+
+    @Query("SELECT * FROM users WHERE username = :username LIMIT 1")
+    suspend fun getUserByUsername(username: String): UserEntity?
+
+    @Query("SELECT * FROM users WHERE id = :userId LIMIT 1")
+    suspend fun getUserById(userId: String): UserEntity?
+
+    @Query("SELECT * FROM users ORDER BY username ASC")
+    suspend fun getAllUsersLocal(): List<UserEntity>
+
+    @Query("SELECT * FROM users WHERE username LIKE :query ORDER BY username ASC")
+    suspend fun searchUsersLocal(query: String): List<UserEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertUser(user: UserEntity)
+
+    @Query("UPDATE users SET username = :username WHERE id = :userId")
+    suspend fun updateUsername(userId: String, username: String)
+
+    @Query("UPDATE users SET isAdmin = :isAdmin WHERE id = :userId")
+    suspend fun updateAdminPrivilege(userId: String, isAdmin: Boolean)
+
+    @Query("DELETE FROM users")
+    suspend fun clearAllUsers()
+}
+
+@Dao
+interface InboxDao {
+    @Query("SELECT * FROM inboxes WHERE userId = :userId ORDER BY createdAt DESC")
+    fun getInboxesForUser(userId: String): Flow<List<InboxEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertInbox(inbox: InboxEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertInboxes(inboxes: List<InboxEntity>)
+
+    @Query("UPDATE inboxes SET userId = :newUserId WHERE id = :inboxId")
+    suspend fun updateInboxOwner(inboxId: String, newUserId: String)
+
+    @Query("SELECT * FROM inboxes WHERE emailAddress = :address LIMIT 1")
+    suspend fun getInboxByAddress(address: String): InboxEntity?
+
+    @Query("SELECT * FROM inboxes WHERE id = :inboxId LIMIT 1")
+    suspend fun getInboxById(inboxId: String): InboxEntity?
+
+    @Query("DELETE FROM inboxes WHERE id = :inboxId")
+    suspend fun deleteInbox(inboxId: String)
+
+    @Query("DELETE FROM inboxes")
+    suspend fun clearAllInboxes()
+}
+
+@Dao
+interface MessageDao {
+    @Query("SELECT * FROM messages WHERE inboxId = :inboxId ORDER BY createdAt DESC")
+    fun getMessagesForInbox(inboxId: String): Flow<List<MessageEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMessage(message: MessageEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMessages(messages: List<MessageEntity>)
+
+    @Query("DELETE FROM messages WHERE inboxId = :inboxId")
+    suspend fun deleteMessagesForInbox(inboxId: String)
+
+    @Query("DELETE FROM messages")
+    suspend fun clearAllMessages()
+}
+
+@Database(
+    entities = [UserEntity::class, InboxEntity::class, MessageEntity::class],
+    version = 1,
+    exportSchema = false
+)
+abstract class AppDatabase : RoomDatabase() {
+    abstract fun userDao(): UserDao
+    abstract fun inboxDao(): InboxDao
+    abstract fun messageDao(): MessageDao
+
+    companion object {
+        @Volatile
+        private var INSTANCE: AppDatabase? = null
+
+        fun getDatabase(context: Context): AppDatabase {
+            return INSTANCE ?: synchronized(this) {
+                val instance = Room.databaseBuilder(
+                    context.applicationContext,
+                    AppDatabase::class.java,
+                    "temp_mail_database"
+                )
+                .fallbackToDestructiveMigration()
+                .build()
+                INSTANCE = instance
+                instance
+            }
+        }
+    }
+}
