@@ -76,12 +76,38 @@ interface SupabaseApi {
         @Header("Authorization") authHeader: String
     ): List<UserEntity>
 
+    @GET("rest/v1/inboxes")
+    suspend fun getAllInboxes(
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String
+    ): List<InboxEntity>
+
+    @DELETE("rest/v1/inboxes")
+    suspend fun deleteInboxRemote(
+        @Query("id") idFilter: String, // format: "eq.UUID"
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String
+    ): retrofit2.Response<Unit>
+
     @GET("rest/v1/messages")
     suspend fun getMessages(
         @Query("inbox_id") inboxIdFilter: String, // format: "eq.UUID"
         @Header("apikey") apiKey: String,
         @Header("Authorization") authHeader: String
     ): List<MessageEntity>
+
+    @GET("rest/v1/messages")
+    suspend fun getAllMessages(
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String
+    ): List<MessageEntity>
+
+    @DELETE("rest/v1/messages")
+    suspend fun deleteMessageRemote(
+        @Query("id") idFilter: String, // format: "eq.UUID"
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String
+    ): retrofit2.Response<Unit>
 
     @POST("rest/v1/messages")
     suspend fun createMessage(

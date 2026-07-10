@@ -41,12 +41,7 @@ fun AccountScreen(
     var usernameInput by remember { mutableStateOf("") }
     var supabaseEnabled by remember { mutableStateOf(false) }
 
-    var showAdminPasswordDialog by remember { mutableStateOf(false) }
-    var adminPasswordInput by remember { mutableStateOf("") }
     var showAdminPanel by remember { mutableStateOf(false) }
-
-    var showBecomeAdminDialog by remember { mutableStateOf(false) }
-    var becomeAdminPasswordInput by remember { mutableStateOf("") }
 
     // Synchronize inputs with state once loaded
     LaunchedEffect(activeUser) {
@@ -55,6 +50,10 @@ fun AccountScreen(
                 usernameInput = it.username
             }
         }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.syncUserProfile()
     }
 
     LaunchedEffect(config) {
@@ -198,60 +197,28 @@ fun AccountScreen(
 
                     Spacer(modifier = Modifier.height(18.dp))
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    Button(
+                        onClick = { viewModel.logout() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("logout_button"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        ),
+                        shape = RoundedCornerShape(12.dp)
                     ) {
-                        if (activeUser?.isAdmin == false) {
-                            Button(
-                                onClick = { showBecomeAdminDialog = true },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("become_admin_button"),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                ),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.AdminPanelSettings,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Make Admin", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-
-                        Button(
-                            onClick = { viewModel.logout() },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("logout_button"),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer
-                            ),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                              ) {
-                                Icon(
-                                    imageVector = Icons.Default.Logout,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Log Out", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                            }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                          ) {
+                            Icon(
+                                imageVector = Icons.Default.Logout,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Log Out", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -339,43 +306,7 @@ fun AccountScreen(
                 }
             }
 
-            // Demo settings: Mock Mail Flow simulation toggle
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f), RoundedCornerShape(20.dp)),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .padding(16.dp)
-                        .fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Auto simulation",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Simulate mock incoming mail every 30s",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = isSimulationActive,
-                        onCheckedChange = { viewModel.toggleSimulation(it) },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = MaterialTheme.colorScheme.primary,
-                            checkedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
-                        )
-                    )
-                }
-            }
+
 
             Spacer(modifier = Modifier.weight(1f))
 
@@ -386,7 +317,7 @@ fun AccountScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(20.dp))
                         .clickable {
-                            showAdminPasswordDialog = true
+                            showAdminPanel = true
                         }
                         .border(
                             1.dp,
@@ -413,13 +344,13 @@ fun AccountScreen(
                         Spacer(modifier = Modifier.width(14.dp))
                         Column {
                             Text(
-                                text = "Open Console Terminal",
+                                text = "Admin Panel Secure",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.error
                             )
                             Text(
-                                text = "Console lock activated. Requires verification.",
+                                text = "Authorized Access Console.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -429,118 +360,4 @@ fun AccountScreen(
             }
         }
     }
-
-    // Security Gate Dialog
-    if (showAdminPasswordDialog) {
-        AlertDialog(
-            onDismissRequest = { showAdminPasswordDialog = false },
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Terminal, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Terminal Authentication",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            },
-            text = {
-                Column {
-                    Text(
-                        text = "Enter terminal master verification code to unlock routing panels.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(bottom = 12.dp)
-                    )
-                    OutlinedTextField(
-                        value = adminPasswordInput,
-                        onValueChange = { adminPasswordInput = it },
-                        label = { Text("Security Password") },
-                        placeholder = { Text("admin123") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (adminPasswordInput == "admin123") {
-                            showAdminPasswordDialog = false
-                            adminPasswordInput = ""
-                            showAdminPanel = true
-                        } else {
-                            Toast.makeText(context, "Authentication Failure. Invalid credentials.", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("Unlock")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAdminPasswordDialog = false }) {
-                    Text("Cancel")
-                }
-            }
-        )
-    }
-
-    // Become Admin Authentication Dialog
-    if (showBecomeAdminDialog) {
-        AlertDialog(
-            onDismissRequest = { showBecomeAdminDialog = false },
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Grant Admin Privileges", fontWeight = FontWeight.Bold)
-                }
-            },
-            text = {
-                Column {
-                    Text(
-                        text = "Enter the admin master verification password to promote your account to administrator.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(bottom = 12.dp)
-                    )
-                    OutlinedTextField(
-                        value = becomeAdminPasswordInput,
-                        onValueChange = { becomeAdminPasswordInput = it },
-                        label = { Text("Admin Master Password") },
-                        placeholder = { Text("admin123") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("become_admin_password_input")
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.makeMeAdmin(becomeAdminPasswordInput) { success ->
-                            if (success) {
-                                Toast.makeText(context, "Privileges granted! You are now an Admin.", Toast.LENGTH_SHORT).show()
-                                showBecomeAdminDialog = false
-                                becomeAdminPasswordInput = ""
-                            } else {
-                                Toast.makeText(context, "Incorrect password.", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    },
-                    modifier = Modifier.testTag("become_admin_confirm_button")
-                ) {
-                    Text("Verify")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showBecomeAdminDialog = false }) {
-                    Text("Cancel")
-                }
-            }
-        )
-    }
-
 }

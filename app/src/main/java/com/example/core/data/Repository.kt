@@ -71,9 +71,49 @@ class MailRepository(
     suspend fun handleAutoLogin(): UserEntity? = withContext(Dispatchers.IO) {
         val localUser = userDao.getActiveUser()
         if (localUser != null) {
+            val config = getSupabaseConfig()
+            if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+                try {
+                    val api = SupabaseApi.createService(config.url)
+                    val remoteUsers = api.getUser(
+                        deviceToken = "eq.${localUser.deviceToken}",
+                        apiKey = config.anonKey,
+                        authHeader = "Bearer ${config.anonKey}"
+                    )
+                    if (remoteUsers.isNotEmpty()) {
+                        val remoteUser = remoteUsers.first()
+                        userDao.insertUser(remoteUser)
+                        return@withContext remoteUser
+                    }
+                } catch (e: Exception) {
+                    Log.e("MailRepository", "Failed to sync user details on auto-login", e)
+                }
+            }
             return@withContext localUser
         }
         return@withContext null
+    }
+
+    // --- Profile Management Sync ---
+    suspend fun syncUserProfile(userId: String) = withContext(Dispatchers.IO) {
+        val localUser = userDao.getUserById(userId) ?: return@withContext
+        val config = getSupabaseConfig()
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                val remoteUsers = api.getUser(
+                    deviceToken = "eq.${localUser.deviceToken}",
+                    apiKey = config.anonKey,
+                    authHeader = "Bearer ${config.anonKey}"
+                )
+                if (remoteUsers.isNotEmpty()) {
+                    val remoteUser = remoteUsers.first()
+                    userDao.insertUser(remoteUser)
+                }
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Failed to sync user profile", e)
+            }
+        }
     }
 
     // --- Supabase Email OTP Login Flows ---
@@ -92,50 +132,20 @@ class MailRepository(
                 } else {
                     val errorBody = response.errorBody()?.string() ?: ""
                     Log.e("MailRepository", "Supabase sendOtp failed: ${response.code()} $errorBody")
-                    // Fall back to demo OTP
-                    val demoCode = (100000..999999).random().toString()
-                    sharedPrefs.edit()
-                        .putString("demo_otp_code", demoCode)
-                        .putString("demo_otp_email", cleanEmail)
-                        .apply()
-                    return@withContext Result.success(demoCode)
+                    return@withContext Result.failure(Exception("Failed to send verification code. Supabase server returned code ${response.code()}"))
                 }
             } catch (e: Exception) {
                 Log.e("MailRepository", "Exception during sendOtp", e)
-                val demoCode = (100000..999999).random().toString()
-                sharedPrefs.edit()
-                    .putString("demo_otp_code", demoCode)
-                    .putString("demo_otp_email", cleanEmail)
-                    .apply()
-                return@withContext Result.success(demoCode)
+                return@withContext Result.failure(e)
             }
         } else {
-            // Supabase disabled or unconfigured -> Demo Mode
-            val demoCode = "123456" // Default demo code
-            sharedPrefs.edit()
-                .putString("demo_otp_code", demoCode)
-                .putString("demo_otp_email", cleanEmail)
-                .apply()
-            return@withContext Result.success(demoCode)
+            return@withContext Result.failure(Exception("Supabase integration is unconfigured or disabled. Real email OTP required for production."))
         }
     }
 
     suspend fun verifyOtp(email: String, code: String): Result<UserEntity> = withContext(Dispatchers.IO) {
         val cleanEmail = email.trim().lowercase()
         val config = getSupabaseConfig()
-        
-        // Check if it's the demo code first as fallback
-        val demoCode = sharedPrefs.getString("demo_otp_code", null)
-        val demoEmail = sharedPrefs.getString("demo_otp_email", null)
-        
-        if (demoCode != null && demoEmail == cleanEmail && code == demoCode) {
-            // Clear demo code
-            sharedPrefs.edit().remove("demo_otp_code").remove("demo_otp_email").apply()
-            
-            // Generate/Retrieve user in database
-            val user = getOrCreateUserForEmail(cleanEmail)
-            return@withContext Result.success(user)
-        }
         
         if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
             try {
@@ -155,7 +165,7 @@ class MailRepository(
                 } else {
                     val errorBody = response.errorBody()?.string() ?: ""
                     Log.e("MailRepository", "Supabase verifyOtp failed: ${response.code()} $errorBody")
-                    return@withContext Result.failure(Exception("Invalid verification code or unconfigured SMTP on Supabase. Error: $errorBody"))
+                    return@withContext Result.failure(Exception("Verification Failed. Please check the OTP or SMTP configurations."))
                 }
             } catch (e: Exception) {
                 Log.e("MailRepository", "Exception during verifyOtp", e)
@@ -163,7 +173,7 @@ class MailRepository(
             }
         }
         
-        return@withContext Result.failure(Exception("Verification failed. Invalid code or configuration."))
+        return@withContext Result.failure(Exception("Verification failed. Supabase is disabled or unconfigured."))
     }
 
     private suspend fun getOrCreateUserForEmail(email: String, presetUserId: String? = null): UserEntity {
@@ -268,8 +278,19 @@ class MailRepository(
     suspend fun generateNewInbox(userId: String, requestedAddress: String? = null): InboxEntity = withContext(Dispatchers.IO) {
         val domain = "hx.favglobal.in"
         val cleanEmail = (requestedAddress?.trim() ?: run {
-            val randomString = UUID.randomUUID().toString().substring(0, 8)
-            "$randomString@$domain"
+            val adjectives = listOf(
+                "swift", "cosmic", "crystal", "pure", "nexus", "quantum", "zenith", "aurora",
+                "stellar", "orbit", "luna", "nova", "haven", "apex", "breeze", "echo",
+                "spark", "glow", "vortex", "alpha", "omega", "silent", "velvet", "prime"
+            )
+            val nouns = listOf(
+                "flow", "space", "mail", "post", "wave", "drop", "beam", "path", "note",
+                "grid", "core", "port", "box", "link", "hub", "zone", "cloud", "pulse", "nest"
+            )
+            val adjective = adjectives.random()
+            val noun = nouns.random()
+            val randomNum = (100..999).random()
+            "$adjective.$noun.$randomNum@$domain"
         }).lowercase()
 
         val inboxId = UUID.randomUUID().toString()
@@ -446,12 +467,18 @@ class MailRepository(
     suspend fun transferInbox(inboxId: String, targetUsername: String): Boolean = withContext(Dispatchers.IO) {
         val config = getSupabaseConfig()
         var targetUser: UserEntity? = null
+        val cleanIdentifier = targetUsername.trim()
+        val isEmail = cleanIdentifier.contains("@")
 
-        // 1. Find user by exact username
+        // 1. Find user by exact username or email
         if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
             try {
                 val api = SupabaseApi.createService(config.url)
-                val matchedUsers = api.searchUsers("eq.$targetUsername", config.anonKey, "Bearer ${config.anonKey}")
+                val matchedUsers = if (isEmail) {
+                    api.getUser("eq.$cleanIdentifier", config.anonKey, "Bearer ${config.anonKey}")
+                } else {
+                    api.searchUsers("eq.$cleanIdentifier", config.anonKey, "Bearer ${config.anonKey}")
+                }
                 if (matchedUsers.isNotEmpty()) {
                     targetUser = matchedUsers.first()
                 }
@@ -461,7 +488,7 @@ class MailRepository(
         }
 
         if (targetUser == null) {
-            targetUser = userDao.getUserByUsername(targetUsername)
+            targetUser = userDao.getUserByIdentifier(cleanIdentifier)
         }
 
         if (targetUser == null) {
@@ -484,7 +511,7 @@ class MailRepository(
                         val rpcResponse = api.transferMailboxOwnershipRpc(
                             payload = mapOf(
                                 "p_email_address" to emailAddress,
-                                "p_target_username" to targetUsername,
+                                "p_target_username" to targetUser.username,
                                 "p_sender_id" to activeUserId
                             ),
                             apiKey = config.anonKey,
@@ -546,5 +573,79 @@ class MailRepository(
 
         // 2. Transfer using found ID
         return@withContext transferInbox(inboxToTransfer.id, targetUsername)
+    }
+
+    // --- Global Operations for Admin ---
+    suspend fun getAllInboxesGlobal(): List<InboxEntity> = withContext(Dispatchers.IO) {
+        val config = getSupabaseConfig()
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                val inboxes = api.getAllInboxes(config.anonKey, "Bearer ${config.anonKey}")
+                inboxDao.insertInboxes(inboxes)
+                return@withContext inboxes
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Failed to fetch all global inboxes from Supabase", e)
+            }
+        }
+        return@withContext inboxDao.getAllInboxesLocal()
+    }
+
+    suspend fun getAllMessagesGlobal(): List<MessageEntity> = withContext(Dispatchers.IO) {
+        val config = getSupabaseConfig()
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                val messages = api.getAllMessages(config.anonKey, "Bearer ${config.anonKey}")
+                messageDao.insertMessages(messages)
+                return@withContext messages
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Failed to fetch all global messages from Supabase", e)
+            }
+        }
+        return@withContext messageDao.getAllMessagesLocal()
+    }
+
+    suspend fun deleteInboxGlobal(inboxId: String): Boolean = withContext(Dispatchers.IO) {
+        val config = getSupabaseConfig()
+        var success = true
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                val response = api.deleteInboxRemote(
+                    idFilter = "eq.$inboxId",
+                    apiKey = config.anonKey,
+                    authHeader = "Bearer ${config.anonKey}"
+                )
+                success = response.isSuccessful
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Failed to delete inbox remotely on Supabase", e)
+                success = false
+            }
+        }
+        inboxDao.deleteInbox(inboxId)
+        messageDao.deleteMessagesForInbox(inboxId)
+        return@withContext success
+    }
+
+    suspend fun deleteMessageGlobal(messageId: String): Boolean = withContext(Dispatchers.IO) {
+        val config = getSupabaseConfig()
+        var success = true
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                val response = api.deleteMessageRemote(
+                    idFilter = "eq.$messageId",
+                    apiKey = config.anonKey,
+                    authHeader = "Bearer ${config.anonKey}"
+                )
+                success = response.isSuccessful
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Failed to delete message remotely on Supabase", e)
+                success = false
+            }
+        }
+        messageDao.deleteMessage(messageId)
+        return@withContext success
     }
 }

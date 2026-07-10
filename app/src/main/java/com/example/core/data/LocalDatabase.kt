@@ -15,6 +15,9 @@ interface UserDao {
     @Query("SELECT * FROM users WHERE username = :username LIMIT 1")
     suspend fun getUserByUsername(username: String): UserEntity?
 
+    @Query("SELECT * FROM users WHERE username = :identifier OR deviceToken = :identifier LIMIT 1")
+    suspend fun getUserByIdentifier(identifier: String): UserEntity?
+
     @Query("SELECT * FROM users WHERE id = :userId LIMIT 1")
     suspend fun getUserById(userId: String): UserEntity?
 
@@ -57,6 +60,9 @@ interface InboxDao {
     @Query("SELECT * FROM inboxes WHERE id = :inboxId LIMIT 1")
     suspend fun getInboxById(inboxId: String): InboxEntity?
 
+    @Query("SELECT * FROM inboxes ORDER BY createdAt DESC")
+    suspend fun getAllInboxesLocal(): List<InboxEntity>
+
     @Query("DELETE FROM inboxes WHERE id = :inboxId")
     suspend fun deleteInbox(inboxId: String)
 
@@ -77,6 +83,12 @@ interface MessageDao {
 
     @Query("DELETE FROM messages WHERE inboxId = :inboxId")
     suspend fun deleteMessagesForInbox(inboxId: String)
+
+    @Query("DELETE FROM messages WHERE id = :messageId")
+    suspend fun deleteMessage(messageId: String)
+
+    @Query("SELECT * FROM messages ORDER BY createdAt DESC")
+    suspend fun getAllMessagesLocal(): List<MessageEntity>
 
     @Query("DELETE FROM messages")
     suspend fun clearAllMessages()

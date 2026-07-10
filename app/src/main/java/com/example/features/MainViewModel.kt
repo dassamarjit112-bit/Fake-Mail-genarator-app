@@ -53,6 +53,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
+    // Auth checking state to prevent login flicker on startup
+    private val _isAuthChecking = MutableStateFlow(true)
+    val isAuthChecking: StateFlow<Boolean> = _isAuthChecking.asStateFlow()
+
     // Local Automatic Simulator Switch
     private val _isSimulationEnabled = MutableStateFlow(false)
     val isSimulationEnabled: StateFlow<Boolean> = _isSimulationEnabled.asStateFlow()
@@ -61,12 +65,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _globalUsers = MutableStateFlow<List<UserEntity>>(emptyList())
     val globalUsers: StateFlow<List<UserEntity>> = _globalUsers.asStateFlow()
 
+    private val _globalInboxes = MutableStateFlow<List<InboxEntity>>(emptyList())
+    val globalInboxes: StateFlow<List<InboxEntity>> = _globalInboxes.asStateFlow()
+
+    private val _globalMessages = MutableStateFlow<List<MessageEntity>>(emptyList())
+    val globalMessages: StateFlow<List<MessageEntity>> = _globalMessages.asStateFlow()
+
     private var simulationJob: Job? = null
 
     init {
         // Run auto-login sequence
         viewModelScope.launch {
             repository.handleAutoLogin()
+            _isAuthChecking.value = false
             // Auto-select first inbox if available
             inboxes.collectLatest { list ->
                 if (_activeInbox.value == null && list.isNotEmpty()) {
@@ -116,6 +127,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val user = activeUser.value ?: return
         viewModelScope.launch {
             repository.updateUsername(user.id, newName)
+        }
+    }
+
+    fun syncUserProfile() {
+        val user = activeUser.value ?: return
+        viewModelScope.launch {
+            repository.syncUserProfile(user.id)
         }
     }
 
@@ -278,6 +296,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 onError("Mailbox '$emailAddress' or target user '$targetUsername' not found or transfer failed.")
             }
+        }
+    }
+
+    fun fetchGlobalInboxes() {
+        viewModelScope.launch {
+            val list = repository.getAllInboxesGlobal()
+            _globalInboxes.value = list
+        }
+    }
+
+    fun fetchGlobalMessages() {
+        viewModelScope.launch {
+            val list = repository.getAllMessagesGlobal()
+            _globalMessages.value = list
+        }
+    }
+
+    fun deleteInboxGlobal(inboxId: String, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val success = repository.deleteInboxGlobal(inboxId)
+            if (success) {
+                _globalInboxes.value = _globalInboxes.value.filter { it.id != inboxId }
+                _globalMessages.value = _globalMessages.value.filter { it.inboxId != inboxId }
+            }
+            onResult(success)
+        }
+    }
+
+    fun deleteMessageGlobal(messageId: String, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val success = repository.deleteMessageGlobal(messageId)
+            if (success) {
+                _globalMessages.value = _globalMessages.value.filter { it.id != messageId }
+            }
+            onResult(success)
         }
     }
 

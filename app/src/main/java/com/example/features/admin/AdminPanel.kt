@@ -2,15 +2,13 @@ package com.example.features.admin
 
 import android.widget.Toast
 import androidx.compose.animation.*
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -20,8 +18,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -30,6 +26,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.data.UserEntity
+import com.example.core.data.InboxEntity
+import com.example.core.data.MessageEntity
 import com.example.features.MainViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -40,24 +38,23 @@ fun AdminPanel(
 ) {
     val context = LocalContext.current
     val globalUsers by viewModel.globalUsers.collectAsState()
-    val currentInboxList by viewModel.inboxes.collectAsState()
-    val currentMessageList by viewModel.messages.collectAsState()
+    val globalInboxes by viewModel.globalInboxes.collectAsState()
+    val globalMessages by viewModel.globalMessages.collectAsState()
 
     var activeTab by remember { mutableIntStateOf(0) }
-    var searchQuery by remember { mutableStateOf("") }
+    
+    // Search queries for each tab
+    var userSearchQuery by remember { mutableStateOf("") }
+    var emailSearchQuery by remember { mutableStateOf("") }
+    var messageSearchQuery by remember { mutableStateOf("") }
 
-    // Redirection router variables
-    var sourceEmailInput by remember { mutableStateOf("") }
-    var destinationEmailInput by remember { mutableStateOf("") }
-    val redirectionRules = remember {
-        mutableStateListOf(
-            Pair("support@tempmail.io", "executive@company.com"),
-            Pair("billing@tempmail.io", "finance@firm.org")
-        )
-    }
+    // Dialog state for direct transfers
+    var showTransferDialogForInbox by remember { mutableStateOf<InboxEntity?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.fetchGlobalUsers()
+        viewModel.fetchGlobalInboxes()
+        viewModel.fetchGlobalMessages()
     }
 
     Scaffold(
@@ -65,7 +62,7 @@ fun AdminPanel(
             TopAppBar(
                 title = {
                     Text(
-                        text = "Global Admin Command Panel",
+                        text = "Global Admin Secure Panel",
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurface
@@ -92,16 +89,129 @@ fun AdminPanel(
                 .padding(innerPadding)
                 .background(MaterialTheme.colorScheme.background)
         ) {
-            // Admin subtabs
-            TabRow(
+            // Global Statistics Banner Row (Total Users, Total Mails, Total Messages)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Total Users Card
+                Card(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.People,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "TOTAL USERS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${globalUsers.size}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                // Total Mailboxes Card
+                Card(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.3f)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Email,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "TOTAL MAILS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${globalInboxes.size}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                }
+
+                // Total Messages Card
+                Card(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.3f)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Message,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "MESSAGES",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${globalMessages.size}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                }
+            }
+
+            // Scrollable TabRow with four tabs (Accounts, Transfer, Emails, Messages)
+            ScrollableTabRow(
                 selectedTabIndex = activeTab,
                 containerColor = MaterialTheme.colorScheme.surface,
                 contentColor = MaterialTheme.colorScheme.primary,
+                edgePadding = 16.dp,
                 indicator = { tabPositions ->
-                    TabRowDefaults.SecondaryIndicator(
-                        Modifier.tabIndicatorOffset(tabPositions[activeTab]),
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    if (activeTab < tabPositions.size) {
+                        TabRowDefaults.SecondaryIndicator(
+                            Modifier.tabIndicatorOffset(tabPositions[activeTab]),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             ) {
                 Tab(
@@ -113,14 +223,20 @@ fun AdminPanel(
                 Tab(
                     selected = activeTab == 1,
                     onClick = { activeTab = 1 },
-                    text = { Text("Router") },
+                    text = { Text("Transfer") },
                     icon = { Icon(Icons.Default.SwapCalls, contentDescription = null) }
                 )
                 Tab(
                     selected = activeTab == 2,
                     onClick = { activeTab = 2 },
-                    text = { Text("Metrics") },
-                    icon = { Icon(Icons.Default.Analytics, contentDescription = null) }
+                    text = { Text("Emails") },
+                    icon = { Icon(Icons.Default.Email, contentDescription = null) }
+                )
+                Tab(
+                    selected = activeTab == 3,
+                    onClick = { activeTab = 3 },
+                    text = { Text("Messages") },
+                    icon = { Icon(Icons.Default.Message, contentDescription = null) }
                 )
             }
 
@@ -137,9 +253,9 @@ fun AdminPanel(
                 when (tab) {
                     0 -> AdminAccountsTab(
                         users = globalUsers,
-                        searchQuery = searchQuery,
+                        searchQuery = userSearchQuery,
                         onSearchQueryChange = {
-                            searchQuery = it
+                            userSearchQuery = it
                             viewModel.searchGlobalUsers(it)
                         },
                         onToggleAdmin = { userId, makeAdmin ->
@@ -151,34 +267,142 @@ fun AdminPanel(
                             Toast.makeText(context, "User record purged", Toast.LENGTH_SHORT).show()
                         }
                     )
-                    1 -> AdminRouterTab(
-                        viewModel = viewModel,
-                        sourceEmail = sourceEmailInput,
-                        onSourceChange = { sourceEmailInput = it },
-                        destinationEmail = destinationEmailInput,
-                        onDestinationChange = { destinationEmailInput = it },
-                        rules = redirectionRules,
-                        onAddRule = {
-                            if (sourceEmailInput.isNotBlank() && destinationEmailInput.isNotBlank()) {
-                                redirectionRules.add(Pair(sourceEmailInput.trim(), destinationEmailInput.trim()))
-                                sourceEmailInput = ""
-                                destinationEmailInput = ""
-                                Toast.makeText(context, "Redirection routing path locked", Toast.LENGTH_SHORT).show()
-                            }
+                    1 -> AdminTransferTab(
+                        viewModel = viewModel
+                    )
+                    2 -> AdminEmailsTab(
+                        inboxes = globalInboxes,
+                        searchQuery = emailSearchQuery,
+                        onSearchQueryChange = { emailSearchQuery = it },
+                        onTransferClick = { inbox ->
+                            showTransferDialogForInbox = inbox
                         },
-                        onDeleteRule = { index ->
-                            redirectionRules.removeAt(index)
-                            Toast.makeText(context, "Routing rule severed", Toast.LENGTH_SHORT).show()
+                        onDeleteClick = { inboxId ->
+                            viewModel.deleteInboxGlobal(inboxId) { success ->
+                                if (success) {
+                                    Toast.makeText(context, "Inbox deleted successfully", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(context, "Failed to delete inbox", Toast.LENGTH_SHORT).show()
+                                }
+                            }
                         }
                     )
-                    2 -> AdminMetricsTab(
-                        activeInboxes = currentInboxList.size + 4, // Including simulated global targets
-                        totalMessages = currentMessageList.size + 15,
-                        memoryUsageBytes = 2048500L
+                    3 -> AdminMessagesTab(
+                        messages = globalMessages,
+                        inboxes = globalInboxes,
+                        searchQuery = messageSearchQuery,
+                        onSearchQueryChange = { messageSearchQuery = it },
+                        onTransferClick = { message ->
+                            val associatedInbox = globalInboxes.find { it.id == message.inboxId }
+                            if (associatedInbox != null) {
+                                showTransferDialogForInbox = associatedInbox
+                            } else {
+                                Toast.makeText(context, "Associated mailbox not found for direct transfer", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onDeleteClick = { messageId ->
+                            viewModel.deleteMessageGlobal(messageId) { success ->
+                                if (success) {
+                                    Toast.makeText(context, "Message deleted successfully", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(context, "Failed to delete message", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
                     )
                 }
             }
         }
+    }
+
+    // Direct Transfer Dialog
+    if (showTransferDialogForInbox != null) {
+        val inboxToTransfer = showTransferDialogForInbox!!
+        var targetRecipientInput by remember { mutableStateOf("") }
+        var isTransferring by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { if (!isTransferring) showTransferDialogForInbox = null },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.SwapHoriz, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Direct Mailbox Transfer", fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Transfer control of temporary address:",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = inboxToTransfer.emailAddress,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontSize = 15.sp,
+                        modifier = Modifier
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.2f), RoundedCornerShape(8.dp))
+                            .padding(8.dp)
+                            .fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = targetRecipientInput,
+                        onValueChange = { targetRecipientInput = it },
+                        label = { Text("Target Username or Registered Email") },
+                        placeholder = { Text("e.g. JohnDoe or user@example.com") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val recipient = targetRecipientInput.trim()
+                        if (recipient.isNotEmpty()) {
+                            isTransferring = true
+                            viewModel.transferInboxByAddress(
+                                emailAddress = inboxToTransfer.emailAddress,
+                                targetUsername = recipient,
+                                onSuccess = {
+                                    isTransferring = false
+                                    showTransferDialogForInbox = null
+                                    Toast.makeText(context, "Mailbox Transferred Successfully!", Toast.LENGTH_SHORT).show()
+                                    viewModel.fetchGlobalInboxes()
+                                    viewModel.fetchGlobalMessages()
+                                },
+                                onError = { error ->
+                                    isTransferring = false
+                                    Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+                                }
+                            )
+                        } else {
+                            Toast.makeText(context, "Please enter recipient details", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                    shape = RoundedCornerShape(12.dp),
+                    enabled = !isTransferring
+                ) {
+                    if (isTransferring) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                    } else {
+                        Text("Transfer Now")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showTransferDialogForInbox = null },
+                    enabled = !isTransferring
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 
@@ -190,6 +414,16 @@ fun AdminAccountsTab(
     onToggleAdmin: (String, Boolean) -> Unit,
     onDeleteUser: (String) -> Unit
 ) {
+    // Client side filtering for maximum reactivity
+    val filteredUsers = remember(users, searchQuery) {
+        if (searchQuery.isBlank()) users
+        else users.filter {
+            it.username.contains(searchQuery, ignoreCase = true) ||
+                    it.deviceToken.contains(searchQuery, ignoreCase = true) ||
+                    it.id.contains(searchQuery, ignoreCase = true)
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -200,7 +434,7 @@ fun AdminAccountsTab(
                 value = searchQuery,
                 onValueChange = onSearchQueryChange,
                 label = { Text("Search Database Users") },
-                placeholder = { Text("Enter username...") },
+                placeholder = { Text("Enter username, email or UID...") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search Icon") },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
@@ -217,7 +451,7 @@ fun AdminAccountsTab(
 
         item {
             Text(
-                text = "GLOBAL ACCESS REGISTRY",
+                text = "GLOBAL ACCESS REGISTRY (${filteredUsers.size})",
                 style = MaterialTheme.typography.labelSmall,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
@@ -226,7 +460,7 @@ fun AdminAccountsTab(
             )
         }
 
-        items(users, key = { it.id }) { user ->
+        items(filteredUsers, key = { it.id }) { user ->
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -256,13 +490,12 @@ fun AdminAccountsTab(
                             }
                         }
                         Text(
-                            text = "UID: ${user.id}",
+                            text = "Email: ${user.deviceToken}",
                             style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "Secure Token: ${user.deviceToken.take(16)}...",
+                            text = "UID: ${user.id}",
                             style = MaterialTheme.typography.labelSmall,
                             fontFamily = FontFamily.Monospace,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
@@ -297,28 +530,20 @@ fun AdminAccountsTab(
 }
 
 @Composable
-fun AdminRouterTab(
-    viewModel: MainViewModel,
-    sourceEmail: String,
-    onSourceChange: (String) -> Unit,
-    destinationEmail: String,
-    onDestinationChange: (String) -> Unit,
-    rules: List<Pair<String, String>>,
-    onAddRule: () -> Unit,
-    onDeleteRule: (Int) -> Unit
+fun AdminTransferTab(
+    viewModel: MainViewModel
 ) {
     val context = LocalContext.current
     var adminTransferEmail by remember { mutableStateOf("") }
     var adminTransferTargetUsername by remember { mutableStateOf("") }
+    var isExecuting by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Form to transfer ANY mailbox as Admin
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -336,7 +561,7 @@ fun AdminRouterTab(
                 )
 
                 Text(
-                    text = "As administrator, you can transfer ownership of ANY temporary mailbox to ANY registered user by entering their username.",
+                    text = "As administrator, you can transfer ownership of ANY temporary mailbox to ANY registered user by entering their username or email address.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -354,8 +579,8 @@ fun AdminRouterTab(
                 OutlinedTextField(
                     value = adminTransferTargetUsername,
                     onValueChange = { adminTransferTargetUsername = it },
-                    label = { Text("Recipient Account Username") },
-                    placeholder = { Text("e.g. JohnDoe") },
+                    label = { Text("Recipient Account Username or Email") },
+                    placeholder = { Text("e.g. JohnDoe or user@example.com") },
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -366,15 +591,20 @@ fun AdminRouterTab(
                         val email = adminTransferEmail.trim()
                         val targetUser = adminTransferTargetUsername.trim()
                         if (email.isNotEmpty() && targetUser.isNotEmpty()) {
+                            isExecuting = true
                             viewModel.transferInboxByAddress(
                                 emailAddress = email,
                                 targetUsername = targetUser,
                                 onSuccess = {
+                                    isExecuting = false
                                     adminTransferEmail = ""
                                     adminTransferTargetUsername = ""
                                     Toast.makeText(context, "Admin Transfer Completed Successfully!", Toast.LENGTH_SHORT).show()
+                                    viewModel.fetchGlobalInboxes()
+                                    viewModel.fetchGlobalMessages()
                                 },
                                 onError = { error ->
+                                    isExecuting = false
                                     Toast.makeText(context, error, Toast.LENGTH_LONG).show()
                                 }
                             )
@@ -384,75 +614,90 @@ fun AdminRouterTab(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !isExecuting
                 ) {
-                    Icon(Icons.Default.ForwardToInbox, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Execute Overwrite Transfer", fontWeight = FontWeight.Bold)
+                    if (isExecuting) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Default.ForwardToInbox, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Execute Overwrite Transfer", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AdminEmailsTab(
+    inboxes: List<InboxEntity>,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onTransferClick: (InboxEntity) -> Unit,
+    onDeleteClick: (String) -> Unit
+) {
+    val filteredInboxes = remember(inboxes, searchQuery) {
+        if (searchQuery.isBlank()) inboxes
+        else inboxes.filter {
+            it.emailAddress.contains(searchQuery, ignoreCase = true) ||
+                    it.userId.contains(searchQuery, ignoreCase = true)
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                label = { Text("Search Temporary Mailboxes") },
+                placeholder = { Text("Enter email address or owner UID...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search Icon") },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchQueryChange("") }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear Search")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+            )
+        }
+
+        item {
+            Text(
+                text = "GLOBAL MAILBOX REGISTRY (${filteredInboxes.size})",
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+        }
+
+        if (filteredInboxes.isEmpty()) {
+            item {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(top = 32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No temporary mailboxes found.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
 
-        // Form to add a new redirection rule
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f), RoundedCornerShape(28.dp)),
-            shape = RoundedCornerShape(28.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-        ) {
-            Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "DEFINE REDIRECTION RULE",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-
-                OutlinedTextField(
-                    value = sourceEmail,
-                    onValueChange = onSourceChange,
-                    label = { Text("Source Temporary Address") },
-                    placeholder = { Text("deals@tempmail.io") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = destinationEmail,
-                    onValueChange = onDestinationChange,
-                    label = { Text("Redirection Destination") },
-                    placeholder = { Text("backup@gmail.com") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Button(
-                    onClick = onAddRule,
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.Route, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Register Redirection Route", fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        // Active Redirection Rules
-        Text(
-            text = "ACTIVE REDIRECTION PATHS (${rules.size})",
-            style = MaterialTheme.typography.labelSmall,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        rules.forEachIndexed { index, rule ->
+        items(filteredInboxes, key = { it.id }) { inbox ->
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -462,53 +707,50 @@ fun AdminRouterTab(
             ) {
                 Row(
                     modifier = Modifier
-                        .padding(14.dp)
+                        .padding(16.dp)
                         .fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.SwapCalls,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = inbox.emailAddress,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
                         )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = rule.first,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Icon(
-                                imageVector = Icons.Default.ArrowDownward,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = rule.second,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.secondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Owner UID: ${inbox.userId}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Created: ${inbox.createdAt?.take(19)?.replace("T", " ") ?: "Unknown"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                        )
                     }
 
-                    IconButton(onClick = { onDeleteRule(index) }) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteOutline,
-                            contentDescription = "Delete Route",
-                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // Direct transfer button
+                        IconButton(onClick = { onTransferClick(inbox) }) {
+                            Icon(
+                                imageVector = Icons.Default.SwapHoriz,
+                                contentDescription = "Direct Transfer",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        // Delete button
+                        IconButton(onClick = { onDeleteClick(inbox.id) }) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Purge Mailbox",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
             }
@@ -517,137 +759,156 @@ fun AdminRouterTab(
 }
 
 @Composable
-fun AdminMetricsTab(
-    activeInboxes: Int,
-    totalMessages: Int,
-    memoryUsageBytes: Long
+fun AdminMessagesTab(
+    messages: List<MessageEntity>,
+    inboxes: List<InboxEntity>,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onTransferClick: (MessageEntity) -> Unit,
+    onDeleteClick: (String) -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Text(
-            text = "SYSTEM PERFORMANCE REAL-TIME PLOTS",
-            style = MaterialTheme.typography.labelSmall,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+    val filteredMessages = remember(messages, searchQuery) {
+        if (searchQuery.isBlank()) messages
+        else messages.filter {
+            (it.sender ?: "").contains(searchQuery, ignoreCase = true) ||
+                    (it.subject ?: "").contains(searchQuery, ignoreCase = true) ||
+                    (it.htmlContent ?: "").contains(searchQuery, ignoreCase = true) ||
+                    it.inboxId.contains(searchQuery, ignoreCase = true)
+        }
+    }
 
-        // Custom metrics cards
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Card(
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Text("ACTIVE INBOXES", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("$activeInboxes", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
-                }
-            }
-            Card(
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Text("TOTAL MESSAGES", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("$totalMessages", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                label = { Text("Search Messages") },
+                placeholder = { Text("Enter sender, subject, body or inbox ID...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search Icon") },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchQueryChange("") }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear Search")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+            )
+        }
+
+        item {
+            Text(
+                text = "SYSTEM MESSAGES LOG (${filteredMessages.size})",
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+        }
+
+        if (filteredMessages.isEmpty()) {
+            item {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(top = 32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No system messages logged.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
 
-        // Live Performance Chart (Custom vector render on canvas)
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f), RoundedCornerShape(28.dp)),
-            shape = RoundedCornerShape(28.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "System Thread Cache Statistics (%)",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier.padding(bottom = 16.dp)
-                )
+        items(filteredMessages, key = { it.id }) { message ->
+            val recipientEmail = inboxes.find { it.id == message.inboxId }?.emailAddress ?: "Inbox: ${message.inboxId}"
+            
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f), RoundedCornerShape(20.dp)),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "To: $recipientEmail",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "From: ${message.sender ?: "Unknown Sender"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
 
-                // Custom Canvas drawing for a visual bar chart!
-                val primaryColor = MaterialTheme.colorScheme.primary
-                val secondaryColor = MaterialTheme.colorScheme.secondary
-                val accentColor = MaterialTheme.colorScheme.tertiary
-                
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(180.dp)
-                ) {
-                    val canvasWidth = size.width
-                    val canvasHeight = size.height
-                    
-                    // Draw grid lines
-                    val gridLines = 4
-                    for (i in 0..gridLines) {
-                        val y = canvasHeight * i / gridLines
-                        drawLine(
-                            color = Color.Gray.copy(alpha = 0.15f),
-                            start = Offset(0f, y),
-                            end = Offset(canvasWidth, y),
-                            strokeWidth = 1.dp.toPx()
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            // Direct transfer button
+                            IconButton(onClick = { onTransferClick(message) }) {
+                                Icon(
+                                    imageVector = Icons.Default.SwapHoriz,
+                                    contentDescription = "Transfer Inbox",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+
+                            // Delete button
+                            IconButton(onClick = { onDeleteClick(message.id) }) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "Delete Message",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
                     }
 
-                    // Bar configurations
-                    val barWidth = 40.dp.toPx()
-                    val barSpacing = (canvasWidth - (barWidth * 3)) / 4
-                    
-                    val percentages = listOf(0.75f, 0.45f, 0.85f)
-                    val colors = listOf(primaryColor, secondaryColor, accentColor)
-                    
-                    for (i in 0..2) {
-                        val barHeight = canvasHeight * percentages[i]
-                        val x = barSpacing + (i * (barWidth + barSpacing))
-                        val y = canvasHeight - barHeight
-                        
-                        drawRect(
-                            color = colors[i],
-                            topLeft = Offset(x, y),
-                            size = Size(barWidth, barHeight)
-                        )
-                    }
-                }
+                    Spacer(modifier = Modifier.height(8.dp))
 
-                Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = message.subject ?: "(No Subject)",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Bold
+                    )
 
-                // Chart Legend Labels
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceAround
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(modifier = Modifier.size(10.dp).background(primaryColor))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Active Inboxes (75%)", style = MaterialTheme.typography.labelSmall)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(modifier = Modifier.size(10.dp).background(secondaryColor))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Routing Cap (45%)", style = MaterialTheme.typography.labelSmall)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(modifier = Modifier.size(10.dp).background(accentColor))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Memory (85%)", style = MaterialTheme.typography.labelSmall)
-                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Text(
+                        text = message.htmlContent ?: "(Empty Body)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Text(
+                        text = "Received: ${message.createdAt?.take(19)?.replace("T", " ") ?: "Unknown"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    )
                 }
             }
         }

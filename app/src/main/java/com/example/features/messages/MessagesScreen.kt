@@ -1,7 +1,12 @@
 package com.example.features.messages
 
+import android.content.Context
+import android.content.Intent
 import android.text.method.LinkMovementMethod
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.TextView
+import android.widget.Toast
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -31,9 +37,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.FileProvider
 import androidx.core.text.HtmlCompat
 import com.example.core.data.MessageEntity
 import com.example.features.MainViewModel
+import com.example.core.utils.AppSoundPlayer
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -234,7 +243,10 @@ fun MessagesScreen(
                     items(messages, key = { it.id }) { message ->
                         MessageItem(
                             message = message,
-                            onClick = { selectedMessage = message }
+                            onClick = {
+                                selectedMessage = message
+                                AppSoundPlayer.playTap()
+                            }
                         )
                     }
                 }
@@ -246,7 +258,10 @@ fun MessagesScreen(
     selectedMessage?.let { message ->
         EmailDetailDialog(
             message = message,
-            onDismiss = { selectedMessage = null }
+            onDismiss = {
+                selectedMessage = null
+                AppSoundPlayer.playTap()
+            }
         )
     }
 }
@@ -336,12 +351,35 @@ fun MessageItem(
     }
 }
 
+fun openHtmlInBrowser(context: Context, htmlContent: String, subject: String) {
+    try {
+        val cacheDir = context.cacheDir
+        val safeSubject = subject.replace(Regex("[^a-zA-Z0-9]"), "_").take(30)
+        val tempFile = File(cacheDir, "email_${safeSubject}_${System.currentTimeMillis()}.html")
+        tempFile.writeText(htmlContent)
+
+        val authority = "${context.packageName}.fileprovider"
+        val uri = FileProvider.getUriForFile(context, authority, tempFile)
+
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "text/html")
+            flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        context.startActivity(intent)
+    } catch (e: Exception) {
+        Toast.makeText(context, "Error opening HTML: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EmailDetailDialog(
     message: MessageEntity,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+    var viewMode by remember { mutableStateOf("rich") } // Default to "rich" for premium HTML/CSS rendering
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -364,6 +402,20 @@ fun EmailDetailDialog(
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close")
                         }
                     },
+                    actions = {
+                        IconButton(
+                            onClick = {
+                                AppSoundPlayer.playTap()
+                                openHtmlInBrowser(context, message.htmlContent ?: "No Content", message.subject ?: "Email")
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.OpenInBrowser,
+                                contentDescription = "Open in Browser",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.surface
                     )
@@ -375,17 +427,17 @@ fun EmailDetailDialog(
                     .fillMaxSize()
                     .padding(innerPadding)
                     .background(MaterialTheme.colorScheme.background)
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 // Email Metadata Block
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(24.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(MaterialTheme.colorScheme.surface)
-                        .padding(20.dp)
-                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), RoundedCornerShape(24.dp))
+                        .padding(16.dp)
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(20.dp))
                 ) {
                     Row(verticalAlignment = Alignment.Top) {
                         Text(
@@ -398,7 +450,9 @@ fun EmailDetailDialog(
                             text = message.sender ?: "Unknown",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -415,7 +469,9 @@ fun EmailDetailDialog(
                             text = message.subject ?: "No Subject",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -436,42 +492,148 @@ fun EmailDetailDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
-
-                Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                // Rich HTML Content Display View
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .wrapContentHeight()
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(Color(0xFFFFFFFF)) // White background for email content standards
-                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), RoundedCornerShape(24.dp))
-                        .padding(20.dp)
+                // Action controls: View mode selector row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val htmlSpanned = remember(message.htmlContent) {
-                        HtmlCompat.fromHtml(
-                            message.htmlContent ?: "No Content",
-                            HtmlCompat.FROM_HTML_MODE_COMPACT
+                    // Standard View Tab Button
+                    FilledTonalButton(
+                        onClick = {
+                            if (viewMode != "standard") {
+                                viewMode = "standard"
+                                AppSoundPlayer.playTap()
+                            }
+                        },
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = if (viewMode == "standard") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Notes,
+                            contentDescription = null,
+                            tint = if (viewMode == "standard") Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            "Text View",
+                            color = if (viewMode == "standard") Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold
                         )
                     }
 
-                    AndroidView(
-                        factory = { ctx ->
-                            TextView(ctx).apply {
-                                textSize = 14f
-                                setTextColor(android.graphics.Color.BLACK)
-                                movementMethod = LinkMovementMethod.getInstance()
+                    // Rich HTML View Tab Button
+                    FilledTonalButton(
+                        onClick = {
+                            if (viewMode != "rich") {
+                                viewMode = "rich"
+                                AppSoundPlayer.playTap()
                             }
                         },
-                        update = { textView ->
-                            textView.text = htmlSpanned
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = if (viewMode == "rich") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Html,
+                            contentDescription = null,
+                            tint = if (viewMode == "rich") Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            "HTML View",
+                            color = if (viewMode == "rich") Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    // Open in Browser Quick Action Button
+                    IconButton(
+                        onClick = {
+                            AppSoundPlayer.playTap()
+                            openHtmlInBrowser(context, message.htmlContent ?: "No Content", message.subject ?: "Email")
                         },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                        modifier = Modifier
+                            .size(44.dp)
+                            .background(MaterialTheme.colorScheme.secondary, RoundedCornerShape(12.dp))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Language,
+                            contentDescription = "Open in Web Browser",
+                            tint = MaterialTheme.colorScheme.onSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                // Content render box
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Color.White)
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(24.dp))
+                ) {
+                    if (viewMode == "standard") {
+                        // Standard Parsed Html Flow (Scrollable Box)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(16.dp)
+                        ) {
+                            val htmlSpanned = remember(message.htmlContent) {
+                                HtmlCompat.fromHtml(
+                                    message.htmlContent ?: "No Content",
+                                    HtmlCompat.FROM_HTML_MODE_COMPACT
+                                )
+                            }
+
+                            AndroidView(
+                                factory = { ctx ->
+                                    TextView(ctx).apply {
+                                        textSize = 14f
+                                        setTextColor(android.graphics.Color.BLACK)
+                                        movementMethod = LinkMovementMethod.getInstance()
+                                    }
+                                },
+                                update = { textView ->
+                                    textView.text = htmlSpanned
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    } else {
+                        // Full Rich HTML WebView Render
+                        AndroidView(
+                            factory = { ctx ->
+                                WebView(ctx).apply {
+                                    webViewClient = WebViewClient()
+                                    settings.apply {
+                                        javaScriptEnabled = true
+                                        useWideViewPort = true
+                                        loadWithOverviewMode = true
+                                        domStorageEnabled = true
+                                        defaultTextEncodingName = "UTF-8"
+                                    }
+                                }
+                            },
+                            update = { webView ->
+                                webView.loadDataWithBaseURL(null, message.htmlContent ?: "No Content", "text/html", "UTF-8", null)
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             }
         }

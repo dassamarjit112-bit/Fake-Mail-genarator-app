@@ -43,7 +43,6 @@ fun LoginScreen(
     
     var isOtpSent by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
-    var demoCodeReceived by remember { mutableStateOf<String?>(null) }
 
     val isEmailValid = email.isNotBlank() && android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()
     val isOtpValid = otpCode.length == 6 && otpCode.all { it.isDigit() }
@@ -164,50 +163,6 @@ fun LoginScreen(
                 }
             }
 
-            // Interactive demo helper card
-            AnimatedVisibility(
-                visible = demoCodeReceived != null,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
-                    ),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = "🔑 DEMO MODE ACTIVE",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "To ease testing, use code below:",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = demoCodeReceived ?: "",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.primary,
-                            letterSpacing = 4.sp
-                        )
-                    }
-                }
-            }
-
             // Primary Action Buttons
             if (!isOtpSent) {
                 Button(
@@ -216,14 +171,9 @@ fun LoginScreen(
                         viewModel.sendOtp(email) { result ->
                             isLoading = false
                             result.fold(
-                                onSuccess = { demoCode ->
+                                onSuccess = {
                                     isOtpSent = true
-                                    demoCodeReceived = demoCode
-                                    if (demoCode != null) {
-                                        Toast.makeText(context, "Demo OTP generated!", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        Toast.makeText(context, "OTP sent to your email!", Toast.LENGTH_LONG).show()
-                                    }
+                                    Toast.makeText(context, "OTP sent to your email!", Toast.LENGTH_LONG).show()
                                 },
                                 onFailure = { error ->
                                     Toast.makeText(context, "Failed to send OTP: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
@@ -293,7 +243,6 @@ fun LoginScreen(
                 TextButton(
                     onClick = {
                         isOtpSent = false
-                        demoCodeReceived = null
                         otpCode = ""
                     },
                     modifier = Modifier.fillMaxWidth(),

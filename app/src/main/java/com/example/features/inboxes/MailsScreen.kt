@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.data.InboxEntity
 import com.example.features.MainViewModel
+import com.example.core.utils.AppSoundPlayer
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -55,6 +56,7 @@ fun MailsScreen(
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val clip = ClipData.newPlainText("Copied Email", text)
         clipboard.setPrimaryClip(clip)
+        AppSoundPlayer.playSuccess()
         Toast.makeText(context, "Email copied to clipboard!", Toast.LENGTH_SHORT).show()
     }
 
@@ -79,7 +81,7 @@ fun MailsScreen(
             text = {
                 Column {
                     Text(
-                        text = "Transfer ownership of this temporary address to another user. You will immediately lose all access to this mailbox and all of its letters.",
+                        text = "Transfer ownership of this temporary address to another user. You can enter their Username or Registered Email. You will immediately lose all access to this mailbox and all of its letters.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 16.dp)
@@ -87,8 +89,8 @@ fun MailsScreen(
                     OutlinedTextField(
                         value = targetUsernameInput,
                         onValueChange = { targetUsernameInput = it },
-                        label = { Text("Target Username") },
-                        placeholder = { Text("e.g. JohnDoe") },
+                        label = { Text("Target Username or Email") },
+                        placeholder = { Text("e.g. JohnDoe or user@example.com") },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -107,14 +109,17 @@ fun MailsScreen(
                                 onSuccess = {
                                     transferInboxId = null
                                     targetUsernameInput = ""
+                                    AppSoundPlayer.playTap()
                                     Toast.makeText(context, "Mailbox successfully transferred!", Toast.LENGTH_SHORT).show()
                                 },
                                 onError = { errorMsg ->
+                                    AppSoundPlayer.playDelete()
                                     Toast.makeText(context, errorMsg, Toast.LENGTH_LONG).show()
                                 }
                             )
                         } else {
-                            Toast.makeText(context, "Please enter a username", Toast.LENGTH_SHORT).show()
+                            AppSoundPlayer.playDelete()
+                            Toast.makeText(context, "Please enter a username or email", Toast.LENGTH_SHORT).show()
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
@@ -128,6 +133,7 @@ fun MailsScreen(
                     onClick = { 
                         transferInboxId = null
                         targetUsernameInput = ""
+                        AppSoundPlayer.playTap()
                     }
                 ) {
                     Text("Cancel")
@@ -273,7 +279,10 @@ fun MailsScreen(
                                         }
 
                                         FilledTonalIconButton(
-                                            onClick = { viewModel.refreshInboxMessages() },
+                                            onClick = {
+                                                viewModel.refreshInboxMessages()
+                                                AppSoundPlayer.playTap()
+                                            },
                                             colors = IconButtonDefaults.filledTonalIconButtonColors(
                                                 containerColor = MaterialTheme.colorScheme.surfaceVariant
                                             ),
@@ -390,92 +399,64 @@ fun MailsScreen(
                 }
             }
 
-            // Create New Inbox Input Row
+            // Create New Inbox Row (Generate Instant Beautiful Mail only)
             item {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(28.dp)),
-                    shape = RoundedCornerShape(28.dp),
+                        .border(
+                            1.dp,
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                            RoundedCornerShape(32.dp)
+                        ),
+                    shape = RoundedCornerShape(32.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surface
                     )
                 ) {
                     Column(
-                        modifier = Modifier.padding(24.dp)
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "GENERATE SPECIFIC MAILBOX",
+                            text = "CREATE TEMPORARY MAILBOX",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
                             fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.padding(bottom = 12.dp)
+                            modifier = Modifier.padding(bottom = 8.dp)
                         )
 
-                        OutlinedTextField(
-                            value = customNameInput,
-                            onValueChange = {
-                                customNameInput = it
-                                errorMessage = null
+                        Text(
+                            text = "Generate a completely random temporary email with a unique and beautiful address name to guarantee optimal, instant letter routing with zero naming conflicts.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(bottom = 20.dp)
+                        )
+
+                        Button(
+                            onClick = {
+                                viewModel.generateNewEmail(null)
+                                AppSoundPlayer.playSuccess()
+                                Toast.makeText(context, "New Temporary Mail generated!", Toast.LENGTH_SHORT).show()
                             },
-                            placeholder = { Text("e.g. business_deals") },
-                            leadingIcon = { Icon(Icons.Default.AlternateEmail, contentDescription = null) },
-                            isError = errorMessage != null,
-                            singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary
+                            ),
+                            shape = RoundedCornerShape(18.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("custom_username_input"),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                            )
-                        )
-
-                        if (errorMessage != null) {
-                            Text(
-                                text = errorMessage!!,
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(top = 4.dp, start = 4.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                .height(52.dp)
+                                .testTag("generate_custom_button")
                         ) {
-                            Button(
-                                onClick = {
-                                    val input = customNameInput.trim()
-                                    if (input.isNotEmpty() && !input.matches(Regex("^[a-zA-Z0-9_.-]+$"))) {
-                                        errorMessage = "Only letters, numbers, _, ., and - allowed"
-                                    } else {
-                                        val domain = "hx.favglobal.in"
-                                        val address = if (input.isNotEmpty()) "$input@$domain" else null
-                                        viewModel.generateNewEmail(address)
-                                        customNameInput = ""
-                                        Toast.makeText(context, "New Temporary Mail generated!", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary
-                                ),
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("generate_custom_button")
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    if (customNameInput.isEmpty()) "Quick Random" else "Create Custom",
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                            Icon(Icons.Default.AddCircleOutline, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Generate Beautiful Mail",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
@@ -541,9 +522,13 @@ fun MailsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .combinedClickable(
-                                onClick = { viewModel.selectInbox(inbox) },
+                                onClick = {
+                                    viewModel.selectInbox(inbox)
+                                    AppSoundPlayer.playTap()
+                                },
                                 onLongClick = {
                                     viewModel.deleteInbox(inbox.id)
+                                    AppSoundPlayer.playDelete()
                                     Toast
                                         .makeText(context, "Inbox deleted successfully", Toast.LENGTH_SHORT)
                                         .show()
@@ -595,10 +580,11 @@ fun MailsScreen(
                                 }
                             }
 
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(
                                     onClick = {
                                         transferInboxId = inbox.id
+                                        AppSoundPlayer.playTap()
                                     }
                                 ) {
                                     Icon(
@@ -611,6 +597,7 @@ fun MailsScreen(
                                 IconButton(
                                     onClick = {
                                         viewModel.deleteInbox(inbox.id)
+                                        AppSoundPlayer.playDelete()
                                         Toast.makeText(context, "Inbox deleted", Toast.LENGTH_SHORT).show()
                                     }
                                 ) {
