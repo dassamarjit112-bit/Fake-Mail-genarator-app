@@ -109,6 +109,13 @@ interface SupabaseApi {
         @Header("Authorization") authHeader: String
     ): retrofit2.Response<Unit>
 
+    @DELETE("rest/v1/messages")
+    suspend fun deleteMessagesForInboxRemote(
+        @Query("inbox_id") inboxIdFilter: String, // format: "eq.UUID"
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String
+    ): retrofit2.Response<Unit>
+
     @POST("rest/v1/messages")
     suspend fun createMessage(
         @Body message: MessageEntity,

@@ -1,6 +1,7 @@
 package com.example.features
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.data.*
@@ -22,6 +23,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Selected Inbox state
     private val _activeInbox = MutableStateFlow<InboxEntity?>(null)
     val activeInbox: StateFlow<InboxEntity?> = _activeInbox.asStateFlow()
+
+    // Navigation Tab state
+    private val _currentTabIndex = MutableStateFlow(0)
+    val currentTabIndex: StateFlow<Int> = _currentTabIndex.asStateFlow()
+
+    fun setCurrentTabIndex(index: Int) {
+        _currentTabIndex.value = index
+    }
 
     // Dynamic inbox list derived from the active user ID
     val inboxes: StateFlow<List<InboxEntity>> = activeUser
@@ -45,6 +54,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    // Total messages count for active user's inboxes
+    val totalMessagesCount: StateFlow<Int> = combine(inboxes, repository.getAllMessagesFlow()) { userInboxes, allMsgs ->
+        val inboxIds = userInboxes.map { it.id }.toSet()
+        allMsgs.count { it.inboxId in inboxIds }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val allMessagesList: StateFlow<List<MessageEntity>> = repository.getAllMessagesFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     // Supabase Connection Settings
     private val _supabaseConfig = MutableStateFlow(repository.getSupabaseConfig())
     val supabaseConfig: StateFlow<SupabaseConfig> = _supabaseConfig.asStateFlow()
@@ -57,9 +75,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isAuthChecking = MutableStateFlow(true)
     val isAuthChecking: StateFlow<Boolean> = _isAuthChecking.asStateFlow()
 
-    // Local Automatic Simulator Switch
-    private val _isSimulationEnabled = MutableStateFlow(false)
-    val isSimulationEnabled: StateFlow<Boolean> = _isSimulationEnabled.asStateFlow()
+    // Real-time network connectivity state
+    private val _isOnline = MutableStateFlow(com.example.core.utils.NetworkUtils.isNetworkAvailable(application))
+    val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+
+    // --- Dynamic Dark Mode State ---
+    private val prefs = application.getSharedPreferences("temp_mail_prefs", Context.MODE_PRIVATE)
+    private val _isDarkMode = MutableStateFlow(prefs.getBoolean("dark_mode", true)) // Default to beautiful premium dark mode
+    val isDarkMode: StateFlow<Boolean> = _isDarkMode.asStateFlow()
+
+    fun toggleDarkMode() {
+        val next = !_isDarkMode.value
+        prefs.edit().putBoolean("dark_mode", next).apply()
+        _isDarkMode.value = next
+    }
 
     // Admin Panel States
     private val _globalUsers = MutableStateFlow<List<UserEntity>>(emptyList())
@@ -71,9 +100,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _globalMessages = MutableStateFlow<List<MessageEntity>>(emptyList())
     val globalMessages: StateFlow<List<MessageEntity>> = _globalMessages.asStateFlow()
 
-    private var simulationJob: Job? = null
+    private var pollingJob: Job? = null
+    private var handledNotificationInboxId: String? = null
 
     init {
+        // Register network connectivity listener
+        val connectivityManager = application.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        if (connectivityManager != null) {
+            val request = android.net.NetworkRequest.Builder()
+                .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            try {
+                connectivityManager.registerNetworkCallback(request, object : android.net.ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: android.net.Network) {
+                        _isOnline.value = true
+                    }
+                    override fun onLost(network: android.net.Network) {
+                        _isOnline.value = false
+                    }
+                })
+            } catch (e: Exception) {
+                _isOnline.value = com.example.core.utils.NetworkUtils.isNetworkAvailable(application)
+            }
+        }
+
         // Run auto-login sequence
         viewModelScope.launch {
             repository.handleAutoLogin()
@@ -89,14 +139,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Fetch remote messages whenever active inbox is updated
         viewModelScope.launch {
             activeInbox.collectLatest { inbox ->
-                if (inbox != null) {
+                if (inbox != null && _isOnline.value) {
                     repository.fetchMessagesForInbox(inbox.id)
                 }
             }
         }
 
-        // Start automatic inbound mail sync and simulation loop
-        startSimulationLoop()
+        // Start automatic inbound mail sync and keep-alive polling loop
+        startBackgroundPollingLoop()
+    }
+
+    fun handleNotificationIntent(inboxId: String) {
+        if (handledNotificationInboxId == inboxId) return
+        handledNotificationInboxId = inboxId
+        viewModelScope.launch {
+            // Wait up to 5 seconds for inboxes to load
+            for (i in 1..50) {
+                val target = inboxes.value.find { it.id == inboxId }
+                if (target != null) {
+                    selectInbox(target)
+                    setCurrentTabIndex(1) // Open Messages tab
+                    break
+                }
+                delay(100)
+            }
+        }
     }
 
     fun selectInbox(inbox: InboxEntity) {
@@ -151,6 +218,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun registerUser(
+        email: String,
+        username: String,
+        password: String,
+        otpCode: String,
+        onResult: (Result<UserEntity>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = repository.registerUser(email, username, password, otpCode)
+            onResult(result)
+        }
+    }
+
+    fun loginWithPassword(
+        identifier: String,
+        password: String,
+        onResult: (Result<UserEntity>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = repository.loginWithPassword(identifier, password)
+            onResult(result)
+        }
+    }
+
+    fun resetPassword(
+        email: String,
+        newPassword: String,
+        onResult: (Result<Boolean>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = repository.resetPassword(email, newPassword)
+            onResult(result)
+        }
+    }
+
     fun logout() {
         viewModelScope.launch {
             repository.logout()
@@ -183,13 +285,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun simulateInboundMessage() {
-        val inbox = _activeInbox.value ?: return
-        viewModelScope.launch {
-            repository.simulateInboundMail(inbox.id)
-        }
-    }
-
     fun deleteInbox(inboxId: String) {
         viewModelScope.launch {
             repository.deleteInbox(inboxId)
@@ -201,24 +296,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun toggleSimulation(enabled: Boolean) {
-        _isSimulationEnabled.value = enabled
-        startSimulationLoop()
-    }
-
-    private fun startSimulationLoop() {
-        simulationJob?.cancel()
-        simulationJob = viewModelScope.launch {
+    private fun startBackgroundPollingLoop() {
+        pollingJob?.cancel()
+        pollingJob = viewModelScope.launch {
             while (true) {
-                val delayTime = if (_isSimulationEnabled.value) 30000L else 8000L
-                delay(delayTime)
+                delay(8000L)
                 val active = _activeInbox.value
-                if (active != null) {
-                    if (_isSimulationEnabled.value) {
-                        repository.simulateInboundMail(active.id)
-                    } else {
-                        repository.fetchMessagesForInbox(active.id)
-                    }
+                if (active != null && _isOnline.value) {
+                    repository.fetchMessagesForInbox(active.id)
                 }
             }
         }
@@ -336,6 +421,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
-        simulationJob?.cancel()
+        pollingJob?.cancel()
     }
 }

@@ -90,13 +90,16 @@ interface MessageDao {
     @Query("SELECT * FROM messages ORDER BY createdAt DESC")
     suspend fun getAllMessagesLocal(): List<MessageEntity>
 
+    @Query("SELECT * FROM messages ORDER BY createdAt DESC")
+    fun getAllMessagesLocalFlow(): Flow<List<MessageEntity>>
+
     @Query("DELETE FROM messages")
     suspend fun clearAllMessages()
 }
 
 @Database(
     entities = [UserEntity::class, InboxEntity::class, MessageEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {

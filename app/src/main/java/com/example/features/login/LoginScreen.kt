@@ -1,35 +1,45 @@
 package com.example.features.login
 
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MailOutline
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.MailOutline
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.utils.AppSoundPlayer
 import com.example.features.MainViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -38,14 +48,78 @@ fun LoginScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var email by remember { mutableStateOf("") }
-    var otpCode by remember { mutableStateOf("") }
-    
-    var isOtpSent by remember { mutableStateOf(false) }
-    var isLoading by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val coroutineScope = rememberCoroutineScope()
 
-    val isEmailValid = email.isNotBlank() && android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()
-    val isOtpValid = otpCode.length == 6 && otpCode.all { it.isDigit() }
+    // Screen Modes: "login", "register", "forgot"
+    var screenMode by remember { mutableStateOf("login") }
+
+    // Text inputs
+    var loginIdentifier by remember { mutableStateOf("") } // Can be username or email
+    var loginPassword by remember { mutableStateOf("") }
+    var registerEmail by remember { mutableStateOf("") }
+    var registerUsername by remember { mutableStateOf("") }
+    var registerPassword by remember { mutableStateOf("") }
+    var registerOtp by remember { mutableStateOf("") }
+    var forgotEmail by remember { mutableStateOf("") }
+    var forgotNewPassword by remember { mutableStateOf("") }
+
+    // UI flags
+    var isPasswordVisible by remember { mutableStateOf(false) }
+    var isOtpSent by remember { mutableStateOf(false) }
+    var isWorking by remember { mutableStateOf(false) }
+
+    // Resend OTP countdown timer
+    var countdownTime by remember { mutableStateOf(0) }
+
+    // Launch countdown whenever countdownTime > 0
+    LaunchedEffect(countdownTime) {
+        if (countdownTime > 0) {
+            delay(1000L)
+            countdownTime -= 1
+        }
+    }
+
+    // List of premium, cool sci-fi username components
+    val prefixes = listOf("Quantum", "Cyber", "Aero", "Luna", "Nova", "Vortex", "Sleek", "Echo", "Pulse", "Shadow", "Stellar", "Cosmic")
+    val suffixes = listOf("Spectre", "Rider", "Nexus", "Drifter", "Ghost", "Ninja", "Knight", "Sentry", "Maverick", "Titan", "Alpha", "Apex")
+
+    fun generateCoolUsername(): String {
+        val pref = prefixes.random()
+        val suff = suffixes.random()
+        val num = (100..999).random()
+        return "$pref$suff$num"
+    }
+
+    // Helper functions
+    fun triggerSendOtp(emailAddress: String) {
+        if (emailAddress.isBlank() || !android.util.Patterns.EMAIL_ADDRESS.matcher(emailAddress).matches()) {
+            AppSoundPlayer.playDelete()
+            Toast.makeText(context, "Please enter a valid email address", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        isWorking = true
+        viewModel.sendOtp(emailAddress) { result ->
+            isWorking = false
+            result.fold(
+                onSuccess = { otp ->
+                    AppSoundPlayer.playSuccess()
+                    isOtpSent = true
+                    countdownTime = 60
+                    if (otp != null) {
+                        Toast.makeText(context, "Verification code sent: $otp", Toast.LENGTH_LONG).show()
+                    } else {
+                        Toast.makeText(context, "Verification code sent to your email!", Toast.LENGTH_LONG).show()
+                    }
+                },
+                onFailure = { err ->
+                    AppSoundPlayer.playDelete()
+                    Toast.makeText(context, "Error: ${err.localizedMessage}", Toast.LENGTH_LONG).show()
+                }
+            )
+        }
+    }
 
     Box(
         modifier = modifier
@@ -53,13 +127,40 @@ fun LoginScreen(
             .background(
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
-                        MaterialTheme.colorScheme.background
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f),
+                        MaterialTheme.colorScheme.background,
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.15f)
                     )
                 )
             )
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
+        // Upper Theme Switcher (Corner)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            contentAlignment = Alignment.TopEnd
+        ) {
+            val isDark by viewModel.isDarkMode.collectAsState()
+            IconButton(
+                onClick = {
+                    AppSoundPlayer.playTap()
+                    viewModel.toggleDarkMode()
+                },
+                modifier = Modifier
+                    .size(44.dp)
+                    .background(MaterialTheme.colorScheme.surface, CircleShape)
+                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.12f), CircleShape)
+            ) {
+                Icon(
+                    imageVector = if (isDark) Icons.Default.LightMode else Icons.Default.DarkMode,
+                    contentDescription = "Toggle Dark Mode",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -68,191 +169,657 @@ fun LoginScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Spacer(modifier = Modifier.height(40.dp))
+            Spacer(modifier = Modifier.height(30.dp))
 
-            // Premium Hero Logo / Icon
+            // Brand/Logo Header
             Box(
                 modifier = Modifier
-                    .size(80.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
+                    .size(88.dp)
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.primary,
+                                MaterialTheme.colorScheme.tertiary
+                            )
+                        )
+                    )
+                    .border(2.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.2f), RoundedCornerShape(26.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Default.MailOutline,
+                    imageVector = Icons.Outlined.MailOutline,
                     contentDescription = "App Logo",
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = Color.White,
                     modifier = Modifier.size(44.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Text(
-                text = "TempMail Secure",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-
-            Text(
-                text = "Enter your email to receive a passwordless OTP verification code",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .fillMaxWidth()
-            )
-
-            Spacer(modifier = Modifier.height(32.dp))
-
-            // Email Input Box
-            OutlinedTextField(
-                value = email,
-                onValueChange = { email = it },
-                label = { Text("Email Address") },
-                placeholder = { Text("username@example.com") },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Email,
-                        contentDescription = "Email Icon",
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("email_input"),
-                shape = RoundedCornerShape(16.dp),
-                enabled = !isOtpSent && !isLoading
-            )
-
             Spacer(modifier = Modifier.height(16.dp))
 
-            // OTP Input Box (Shown only if OTP has been sent)
-            AnimatedVisibility(
-                visible = isOtpSent,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                Column {
-                    OutlinedTextField(
-                        value = otpCode,
-                        onValueChange = { if (it.length <= 6) otpCode = it },
-                        label = { Text("6-Digit Verification Code") },
-                        placeholder = { Text("123456") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Lock,
-                                contentDescription = "OTP Icon",
-                                tint = MaterialTheme.colorScheme.primary
+            // Header titles with AnimatedContent for seamless premium transitions
+            AnimatedContent(
+                targetState = screenMode,
+                transitionSpec = {
+                    fadeIn() togetherWith fadeOut()
+                },
+                label = "HeaderTransition"
+            ) { mode ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    when (mode) {
+                        "login" -> {
+                            Text(
+                                text = "Welcome Back",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground
                             )
-                        },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("otp_input"),
-                        shape = RoundedCornerShape(16.dp),
-                        enabled = !isLoading
-                    )
-
-                    Spacer(modifier = Modifier.height(24.dp))
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Login with username or email to access your secure temporary mailboxes",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
+                        "register" -> {
+                            Text(
+                                text = "Create Account",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Register to claim and transfer customized addresses instantly",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
+                        "forgot" -> {
+                            Text(
+                                text = "Reset Password",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Set a new login password for your registered email address",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
+                    }
                 }
             }
 
-            // Primary Action Buttons
-            if (!isOtpSent) {
-                Button(
-                    onClick = {
-                        isLoading = true
-                        viewModel.sendOtp(email) { result ->
-                            isLoading = false
-                            result.fold(
-                                onSuccess = {
-                                    isOtpSent = true
-                                    Toast.makeText(context, "OTP sent to your email!", Toast.LENGTH_LONG).show()
-                                },
-                                onFailure = { error ->
-                                    Toast.makeText(context, "Failed to send OTP: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
-                                }
-                            )
-                        }
-                    },
+            Spacer(modifier = Modifier.height(30.dp))
+
+            // Dynamic Card Block with thick premium glassmorphic border
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(),
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                ),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+            ) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("send_otp_button"),
-                    enabled = isEmailValid && !isLoading,
-                    shape = RoundedCornerShape(16.dp)
+                        .border(
+                            1.dp,
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.15f),
+                            RoundedCornerShape(28.dp)
+                        )
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    } else {
-                        Text(
-                            text = "Get OTP Verification Code",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            } else {
-                Button(
-                    onClick = {
-                        isLoading = true
-                        viewModel.verifyOtp(email, otpCode) { result ->
-                            isLoading = false
-                            result.fold(
-                                onSuccess = { user ->
-                                    Toast.makeText(context, "Login Successful! Welcome, ${user.username}", Toast.LENGTH_SHORT).show()
-                                },
-                                onFailure = { error ->
-                                    Toast.makeText(context, "Verification Failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+                    AnimatedContent(
+                        targetState = screenMode,
+                        transitionSpec = {
+                            fadeIn() togetherWith fadeOut()
+                        },
+                        label = "FormTransition"
+                    ) { mode ->
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            when (mode) {
+                                "login" -> {
+                                    // EMAIL / USERNAME
+                                    OutlinedTextField(
+                                        value = loginIdentifier,
+                                        onValueChange = { loginIdentifier = it },
+                                        label = { Text("Email or Username") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.Person,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Email,
+                                            imeAction = ImeAction.Next
+                                        ),
+                                        keyboardActions = KeyboardActions(
+                                            onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                                        ),
+                                        shape = RoundedCornerShape(16.dp),
+                                        modifier = Modifier.fillMaxWidth().testTag("login_identifier")
+                                    )
+
+                                    // PASSWORD
+                                    OutlinedTextField(
+                                        value = loginPassword,
+                                        onValueChange = { loginPassword = it },
+                                        label = { Text("Password") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Lock,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            IconButton(onClick = { isPasswordVisible = !isPasswordVisible }) {
+                                                Icon(
+                                                    imageVector = if (isPasswordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                                    contentDescription = "Toggle password visibility"
+                                                )
+                                            }
+                                        },
+                                        visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Password,
+                                            imeAction = ImeAction.Done
+                                        ),
+                                        keyboardActions = KeyboardActions(
+                                            onDone = { focusManager.clearFocus() }
+                                        ),
+                                        shape = RoundedCornerShape(16.dp),
+                                        modifier = Modifier.fillMaxWidth().testTag("login_password")
+                                    )
+
+                                    // FORGOT PASSWORD
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End
+                                    ) {
+                                        Text(
+                                            text = "Forgot Password?",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .clickable {
+                                                    AppSoundPlayer.playTap()
+                                                    screenMode = "forgot"
+                                                }
+                                                .padding(vertical = 4.dp)
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.height(8.dp))
+
+                                    // ACTIONS
+                                    Button(
+                                        onClick = {
+                                            if (loginIdentifier.isBlank() || loginPassword.isBlank()) {
+                                                AppSoundPlayer.playDelete()
+                                                Toast.makeText(context, "Please enter your credentials", Toast.LENGTH_SHORT).show()
+                                                return@Button
+                                            }
+                                            isWorking = true
+                                            viewModel.loginWithPassword(loginIdentifier, loginPassword) { result ->
+                                                isWorking = false
+                                                result.fold(
+                                                    onSuccess = { user ->
+                                                        AppSoundPlayer.playSuccess()
+                                                        Toast.makeText(context, "Welcome back, ${user.username}!", Toast.LENGTH_SHORT).show()
+                                                    },
+                                                    onFailure = { err ->
+                                                        AppSoundPlayer.playDelete()
+                                                        Toast.makeText(context, err.localizedMessage ?: "Login failed", Toast.LENGTH_LONG).show()
+                                                    }
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(52.dp)
+                                            .testTag("login_button"),
+                                        shape = RoundedCornerShape(16.dp),
+                                        enabled = !isWorking
+                                    ) {
+                                        if (isWorking) {
+                                            CircularProgressIndicator(
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        } else {
+                                            Text(
+                                                "Secure Log In",
+                                                fontWeight = FontWeight.Bold,
+                                                style = MaterialTheme.typography.titleMedium
+                                            )
+                                        }
+                                    }
                                 }
-                            )
+                                "register" -> {
+                                    // EMAIL
+                                    OutlinedTextField(
+                                        value = registerEmail,
+                                        onValueChange = { registerEmail = it },
+                                        label = { Text("Email Address") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.Email,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        },
+                                        singleLine = true,
+                                        enabled = !isOtpSent && !isWorking,
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Email,
+                                            imeAction = ImeAction.Next
+                                        ),
+                                        shape = RoundedCornerShape(16.dp),
+                                        modifier = Modifier.fillMaxWidth().testTag("register_email")
+                                    )
+
+                                    // USERNAME (With cool randomize generator button)
+                                    OutlinedTextField(
+                                        value = registerUsername,
+                                        onValueChange = { registerUsername = it },
+                                        label = { Text("Username") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.Person,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            IconButton(
+                                                onClick = {
+                                                    AppSoundPlayer.playSuccess()
+                                                    registerUsername = generateCoolUsername()
+                                                },
+                                                enabled = !isOtpSent && !isWorking
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Autorenew,
+                                                    contentDescription = "Auto Generate Username",
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        },
+                                        singleLine = true,
+                                        enabled = !isOtpSent && !isWorking,
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Text,
+                                            imeAction = ImeAction.Next
+                                        ),
+                                        shape = RoundedCornerShape(16.dp),
+                                        modifier = Modifier.fillMaxWidth().testTag("register_username")
+                                    )
+
+                                    if (!isOtpSent) {
+                                        Button(
+                                            onClick = { triggerSendOtp(registerEmail) },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(52.dp)
+                                                .testTag("send_code_button"),
+                                            shape = RoundedCornerShape(16.dp),
+                                            enabled = registerEmail.isNotBlank() && registerUsername.isNotBlank() && !isWorking
+                                        ) {
+                                            if (isWorking) {
+                                                CircularProgressIndicator(
+                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.size(24.dp)
+                                                )
+                                            } else {
+                                                Text(
+                                                    "Request OTP Code",
+                                                    fontWeight = FontWeight.Bold,
+                                                    style = MaterialTheme.typography.titleMedium
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        // OTP CODE FIELD
+                                        OutlinedTextField(
+                                            value = registerOtp,
+                                            onValueChange = { registerOtp = it },
+                                            label = { Text("OTP Code") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Default.Lock,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(
+                                                keyboardType = KeyboardType.Number,
+                                                imeAction = ImeAction.Next
+                                            ),
+                                            shape = RoundedCornerShape(16.dp),
+                                            modifier = Modifier.fillMaxWidth().testTag("register_otp")
+                                        )
+
+                                        // PASSWORD FIELD
+                                        OutlinedTextField(
+                                            value = registerPassword,
+                                            onValueChange = { registerPassword = it },
+                                            label = { Text("Password") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Lock,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            },
+                                            trailingIcon = {
+                                                IconButton(onClick = { isPasswordVisible = !isPasswordVisible }) {
+                                                    Icon(
+                                                        imageVector = if (isPasswordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                                        contentDescription = "Toggle password visibility"
+                                                    )
+                                                }
+                                            },
+                                            visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(
+                                                keyboardType = KeyboardType.Password,
+                                                imeAction = ImeAction.Done
+                                            ),
+                                            shape = RoundedCornerShape(16.dp),
+                                            modifier = Modifier.fillMaxWidth().testTag("register_password")
+                                        )
+
+                                        // Countdown & resend timer
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (countdownTime > 0) {
+                                                Text(
+                                                    text = "Resend code in ${countdownTime}s",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = "Resend Code",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier
+                                                        .clickable {
+                                                            triggerSendOtp(registerEmail)
+                                                        }
+                                                        .padding(vertical = 4.dp)
+                                                )
+                                            }
+
+                                            Text(
+                                                text = "Change Email",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier
+                                                    .clickable {
+                                                        AppSoundPlayer.playTap()
+                                                        isOtpSent = false
+                                                        registerOtp = ""
+                                                    }
+                                                    .padding(vertical = 4.dp)
+                                            )
+                                        }
+
+                                        Spacer(modifier = Modifier.height(8.dp))
+
+                                        // SUBMIT REGISTER
+                                        Button(
+                                            onClick = {
+                                                if (registerOtp.isBlank() || registerPassword.isBlank()) {
+                                                    AppSoundPlayer.playDelete()
+                                                    Toast.makeText(context, "Please fill in all verification fields", Toast.LENGTH_SHORT).show()
+                                                    return@Button
+                                                }
+                                                isWorking = true
+                                                viewModel.registerUser(
+                                                    email = registerEmail,
+                                                    username = registerUsername,
+                                                    password = registerPassword,
+                                                    otpCode = registerOtp
+                                                ) { result ->
+                                                    isWorking = false
+                                                    result.fold(
+                                                        onSuccess = { user ->
+                                                            AppSoundPlayer.playSuccess()
+                                                            Toast.makeText(context, "Registration Successful! Welcome, ${user.username}", Toast.LENGTH_LONG).show()
+                                                        },
+                                                        onFailure = { err ->
+                                                            AppSoundPlayer.playDelete()
+                                                            Toast.makeText(context, "Registration Failed: ${err.localizedMessage}", Toast.LENGTH_LONG).show()
+                                                        }
+                                                    )
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(52.dp)
+                                                .testTag("submit_register_button"),
+                                            shape = RoundedCornerShape(16.dp),
+                                            enabled = !isWorking
+                                        ) {
+                                            if (isWorking) {
+                                                CircularProgressIndicator(
+                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.size(24.dp)
+                                                )
+                                            } else {
+                                                Text(
+                                                    "Verify & Complete Registration",
+                                                    fontWeight = FontWeight.Bold,
+                                                    style = MaterialTheme.typography.titleMedium
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                "forgot" -> {
+                                    // FORGOT EMAIL
+                                    OutlinedTextField(
+                                        value = forgotEmail,
+                                        onValueChange = { forgotEmail = it },
+                                        label = { Text("Registered Email Address") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.Email,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Email,
+                                            imeAction = ImeAction.Next
+                                        ),
+                                        shape = RoundedCornerShape(16.dp),
+                                        modifier = Modifier.fillMaxWidth().testTag("forgot_email")
+                                    )
+
+                                    // NEW PASSWORD
+                                    OutlinedTextField(
+                                        value = forgotNewPassword,
+                                        onValueChange = { forgotNewPassword = it },
+                                        label = { Text("New Password") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Lock,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        },
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Password,
+                                            imeAction = ImeAction.Done
+                                        ),
+                                        shape = RoundedCornerShape(16.dp),
+                                        modifier = Modifier.fillMaxWidth().testTag("forgot_new_password")
+                                    )
+
+                                    Spacer(modifier = Modifier.height(8.dp))
+
+                                    // ACTIONRESET
+                                    Button(
+                                        onClick = {
+                                            if (forgotEmail.isBlank() || forgotNewPassword.isBlank()) {
+                                                AppSoundPlayer.playDelete()
+                                                Toast.makeText(context, "Please fill in all fields", Toast.LENGTH_SHORT).show()
+                                                return@Button
+                                            }
+                                            isWorking = true
+                                            viewModel.resetPassword(forgotEmail, forgotNewPassword) { result ->
+                                                isWorking = false
+                                                result.fold(
+                                                    onSuccess = {
+                                                        AppSoundPlayer.playSuccess()
+                                                        Toast.makeText(context, "Password updated! Please log in.", Toast.LENGTH_LONG).show()
+                                                        screenMode = "login"
+                                                        forgotEmail = ""
+                                                        forgotNewPassword = ""
+                                                    },
+                                                    onFailure = { err ->
+                                                        AppSoundPlayer.playDelete()
+                                                        Toast.makeText(context, err.localizedMessage ?: "Failed to reset password", Toast.LENGTH_LONG).show()
+                                                    }
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(52.dp)
+                                            .testTag("reset_password_button"),
+                                        shape = RoundedCornerShape(16.dp),
+                                        enabled = !isWorking
+                                    ) {
+                                        if (isWorking) {
+                                            CircularProgressIndicator(
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        } else {
+                                            Text(
+                                                "Reset & Update Password",
+                                                fontWeight = FontWeight.Bold,
+                                                style = MaterialTheme.typography.titleMedium
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("verify_otp_button"),
-                    enabled = isOtpValid && !isLoading,
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    } else {
-                        Text(
-                            text = "Verify & Login",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
                     }
                 }
+            }
 
-                Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
-                TextButton(
-                    onClick = {
-                        isOtpSent = false
-                        otpCode = ""
-                    },
+            // Lower Navigation Links
+            AnimatedContent(
+                targetState = screenMode,
+                transitionSpec = {
+                    fadeIn() togetherWith fadeOut()
+                },
+                label = "NavigationLinks"
+            ) { mode ->
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    enabled = !isLoading
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Edit Email Address",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                    when (mode) {
+                        "login" -> {
+                            Text(
+                                text = "Don't have an account? ",
+                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                text = "Register",
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                textDecoration = TextDecoration.Underline,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier
+                                    .clickable {
+                                        AppSoundPlayer.playTap()
+                                        screenMode = "register"
+                                    }
+                                    .padding(4.dp)
+                            )
+                        }
+                        "register" -> {
+                            Text(
+                                text = "Already have an account? ",
+                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                text = "Log In",
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                textDecoration = TextDecoration.Underline,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier
+                                    .clickable {
+                                        AppSoundPlayer.playTap()
+                                        screenMode = "login"
+                                        isOtpSent = false
+                                        registerOtp = ""
+                                    }
+                                    .padding(4.dp)
+                            )
+                        }
+                        "forgot" -> {
+                            Text(
+                                text = "Remembered password? ",
+                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                text = "Back to Log In",
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                textDecoration = TextDecoration.Underline,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier
+                                    .clickable {
+                                        AppSoundPlayer.playTap()
+                                        screenMode = "login"
+                                    }
+                                    .padding(4.dp)
+                            )
+                        }
+                    }
                 }
             }
 

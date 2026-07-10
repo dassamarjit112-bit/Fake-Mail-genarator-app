@@ -1,6 +1,7 @@
 package com.example.features.dashboard
  
 import androidx.compose.animation.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -25,9 +26,44 @@ fun NavigationHub(
 ) {
     val activeUser by viewModel.activeUser.collectAsState()
     val isAuthChecking by viewModel.isAuthChecking.collectAsState()
-    var selectedIndex by remember { mutableIntStateOf(0) }
+    val selectedIndex by viewModel.currentTabIndex.collectAsState()
+    val isOnline by viewModel.isOnline.collectAsState()
 
-    if (isAuthChecking) {
+    if (!isOnline) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.CloudOff,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(80.dp)
+                )
+                Spacer(modifier = Modifier.height(20.dp))
+                Text(
+                    text = "Connect to the Internet first",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Black,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "This application requires an active internet connection. Please connect to the internet first.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    } else if (isAuthChecking) {
         Box(
             modifier = modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
@@ -54,7 +90,7 @@ fun NavigationHub(
                         selected = selectedIndex == 0,
                         onClick = {
                             if (selectedIndex != 0) {
-                                selectedIndex = 0
+                                viewModel.setCurrentTabIndex(0)
                                 AppSoundPlayer.playTap()
                             }
                         },
@@ -72,7 +108,7 @@ fun NavigationHub(
                         selected = selectedIndex == 1,
                         onClick = {
                             if (selectedIndex != 1) {
-                                selectedIndex = 1
+                                viewModel.setCurrentTabIndex(1)
                                 AppSoundPlayer.playTap()
                             }
                         },
@@ -90,7 +126,7 @@ fun NavigationHub(
                         selected = selectedIndex == 2,
                         onClick = {
                             if (selectedIndex != 2) {
-                                selectedIndex = 2
+                                viewModel.setCurrentTabIndex(2)
                                 AppSoundPlayer.playTap()
                             }
                         },

@@ -30,16 +30,21 @@ object AppSoundPlayer {
     }
 
     /**
-     * Stunning professional dual-sweep notification chime for success actions (e.g. Generated Inbox)
+     * Stunning professional triple-ascent notification chime for success actions
      */
     fun playSuccess() {
         try {
-            toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 60)
+            toneGenerator?.startTone(ToneGenerator.TONE_CDMA_PIP, 40)
             handler.postDelayed({
                 try {
-                    toneGenerator?.startTone(ToneGenerator.TONE_CDMA_PIP, 80)
+                    toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 40)
+                    handler.postDelayed({
+                        try {
+                            toneGenerator?.startTone(ToneGenerator.TONE_CDMA_HIGH_L, 60)
+                        } catch (e: Exception) {}
+                    }, 80)
                 } catch (e: Exception) {}
-            }, 100)
+            }, 80)
         } catch (e: Exception) {
             // Safe fallback
         }

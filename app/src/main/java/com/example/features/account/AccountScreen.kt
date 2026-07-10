@@ -36,7 +36,6 @@ fun AccountScreen(
     val context = LocalContext.current
     val activeUser by viewModel.activeUser.collectAsState()
     val config by viewModel.supabaseConfig.collectAsState()
-    val isSimulationActive by viewModel.isSimulationEnabled.collectAsState()
 
     var usernameInput by remember { mutableStateOf("") }
     var supabaseEnabled by remember { mutableStateOf(false) }

@@ -13,6 +13,7 @@ data class UserEntity(
     @PrimaryKey val id: String,
     @Json(name = "device_token") val deviceToken: String,
     val username: String = "Guest",
+    val password: String = "",
     @Json(name = "is_admin") val isAdmin: Boolean = false,
     @Json(name = "created_at") val createdAt: String? = null
 )
