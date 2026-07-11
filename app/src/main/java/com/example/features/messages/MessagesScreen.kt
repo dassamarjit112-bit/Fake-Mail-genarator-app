@@ -2,6 +2,8 @@ package com.example.features.messages
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.webkit.WebResourceRequest
 import android.text.method.LinkMovementMethod
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -44,6 +46,7 @@ import androidx.core.text.HtmlCompat
 import com.example.core.data.MessageEntity
 import com.example.features.MainViewModel
 import com.example.core.utils.AppSoundPlayer
+import com.example.core.utils.HtmlUtils.ensureUnescapedHtml
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
@@ -515,7 +518,8 @@ fun MessageItem(
             Spacer(modifier = Modifier.height(6.dp))
 
             val snippetText = remember(message.htmlContent) {
-                val parsed = HtmlCompat.fromHtml(message.htmlContent ?: "", HtmlCompat.FROM_HTML_MODE_LEGACY).toString()
+                val unescaped = ensureUnescapedHtml(message.htmlContent ?: "")
+                val parsed = HtmlCompat.fromHtml(unescaped, HtmlCompat.FROM_HTML_MODE_LEGACY).toString()
                 parsed.replace('\n', ' ').trim()
             }
 
@@ -535,7 +539,7 @@ fun openHtmlInBrowser(context: Context, htmlContent: String, subject: String) {
         val cacheDir = context.cacheDir
         val safeSubject = subject.replace(Regex("[^a-zA-Z0-9]"), "_").take(30)
         val tempFile = File(cacheDir, "email_${safeSubject}_${System.currentTimeMillis()}.html")
-        tempFile.writeText(htmlContent)
+        tempFile.writeText(ensureUnescapedHtml(htmlContent))
 
         val authority = "${context.packageName}.fileprovider"
         val uri = FileProvider.getUriForFile(context, authority, tempFile)
@@ -772,8 +776,9 @@ fun EmailDetailDialog(
                                 .padding(16.dp)
                         ) {
                             val htmlSpanned = remember(message.htmlContent) {
+                                val unescaped = ensureUnescapedHtml(message.htmlContent ?: "No Content")
                                 HtmlCompat.fromHtml(
-                                    message.htmlContent ?: "No Content",
+                                    unescaped,
                                     HtmlCompat.FROM_HTML_MODE_COMPACT
                                 )
                             }
@@ -797,7 +802,31 @@ fun EmailDetailDialog(
                         AndroidView(
                             factory = { ctx ->
                                 WebView(ctx).apply {
-                                    webViewClient = WebViewClient()
+                                    webViewClient = object : WebViewClient() {
+                                        private fun openExternal(url: String?): Boolean {
+                                            if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
+                                                try {
+                                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                                    }
+                                                    ctx.startActivity(intent)
+                                                    return true
+                                                } catch (e: Exception) {
+                                                    // Fallback
+                                                }
+                                            }
+                                            return false
+                                        }
+
+                                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                            return openExternal(request?.url?.toString())
+                                        }
+
+                                        @Deprecated("Deprecated in Java")
+                                        override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                                            return openExternal(url)
+                                        }
+                                    }
                                     settings.apply {
                                         javaScriptEnabled = true
                                         useWideViewPort = true
@@ -808,7 +837,8 @@ fun EmailDetailDialog(
                                 }
                             },
                             update = { webView ->
-                                webView.loadDataWithBaseURL(null, message.htmlContent ?: "No Content", "text/html", "UTF-8", null)
+                                val unescaped = ensureUnescapedHtml(message.htmlContent ?: "No Content")
+                                webView.loadDataWithBaseURL(null, unescaped, "text/html", "UTF-8", null)
                             },
                             modifier = Modifier.fillMaxSize()
                         )

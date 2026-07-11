@@ -1,5 +1,5 @@
 {
-  "name": "Temp Mail",
+  "name": "Mail Generator",
   "description": "A zero-login, persistent Temporary Mail Generator with secure on-device identity and local Room caching.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

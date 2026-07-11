@@ -293,7 +293,7 @@ fun MailsScreen(
                             modifier = Modifier.padding(end = 8.dp)
                         )
                         Text(
-                            text = "Temp Mail Generator",
+                            text = "Mail Generator",
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
                             color = MaterialTheme.colorScheme.onBackground

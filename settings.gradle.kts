@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Temp Mail"
+rootProject.name = "Mail Generator"
 
 include(":app")

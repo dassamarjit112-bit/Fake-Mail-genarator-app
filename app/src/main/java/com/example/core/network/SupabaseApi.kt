@@ -1,6 +1,7 @@
 package com.example.core.network
 
 import com.example.core.data.UserEntity
+import com.example.core.data.SupabaseUser
 import com.example.core.data.InboxEntity
 import com.example.core.data.MessageEntity
 import okhttp3.OkHttpClient
@@ -17,12 +18,20 @@ interface SupabaseApi {
         @Header("Authorization") authHeader: String
     ): List<UserEntity>
 
+    @GET("rest/v1/users")
+    suspend fun getUserById(
+        @Query("id") idFilter: String, // format: "eq.UUID"
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String
+    ): List<UserEntity>
+
     @POST("rest/v1/users")
     suspend fun createUser(
-        @Body user: UserEntity,
+        @Body user: SupabaseUser,
         @Header("apikey") apiKey: String,
         @Header("Authorization") authHeader: String,
-        @Header("Prefer") prefer: String = "return=representation"
+        @Header("Prefer") prefer: String = "return=representation",
+        @Query("on_conflict") onConflict: String? = null
     ): retrofit2.Response<List<UserEntity>>
 
     @PATCH("rest/v1/users")
@@ -52,7 +61,8 @@ interface SupabaseApi {
         @Body inbox: InboxEntity,
         @Header("apikey") apiKey: String,
         @Header("Authorization") authHeader: String,
-        @Header("Prefer") prefer: String = "return=representation"
+        @Header("Prefer") prefer: String = "return=representation",
+        @Query("on_conflict") onConflict: String? = null
     ): retrofit2.Response<List<InboxEntity>>
 
     @PATCH("rest/v1/inboxes")
@@ -125,7 +135,8 @@ interface SupabaseApi {
         @Body message: MessageEntity,
         @Header("apikey") apiKey: String,
         @Header("Authorization") authHeader: String,
-        @Header("Prefer") prefer: String = "return=representation"
+        @Header("Prefer") prefer: String = "return=representation",
+        @Query("on_conflict") onConflict: String? = null
     ): retrofit2.Response<List<MessageEntity>>
 
     @POST("rest/v1/rpc/transfer_mailbox_ownership")

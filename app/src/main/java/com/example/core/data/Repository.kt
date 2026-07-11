@@ -333,10 +333,11 @@ class MailRepository(
             try {
                 val api = SupabaseApi.createService(config.url)
                 val response = api.createUser(
-                    user = newUser,
+                    user = SupabaseUser.fromEntity(newUser),
                     apiKey = config.anonKey,
                     authHeader = "Bearer ${config.anonKey}",
-                    prefer = "resolution=merge-duplicates,return=representation"
+                    prefer = "resolution=merge-duplicates,return=representation",
+                    onConflict = "id"
                 )
                 if (response.isSuccessful) {
                     Log.i("MailRepository", "Successfully inserted user into Supabase public users table")
@@ -424,10 +425,11 @@ class MailRepository(
                         // Sync updated credentials back to public table
                         try {
                             api.createUser(
-                                user = userWithCorrectPassword,
+                                user = SupabaseUser.fromEntity(userWithCorrectPassword),
                                 apiKey = config.anonKey,
                                 authHeader = "Bearer ${config.anonKey}",
-                                prefer = "resolution=merge-duplicates,return=representation"
+                                prefer = "resolution=merge-duplicates,return=representation",
+                                onConflict = "id"
                             )
                         } catch (ex: Exception) {
                             Log.e("MailRepository", "Failed to sync password to public user table", ex)
@@ -507,10 +509,11 @@ class MailRepository(
             try {
                 val api = SupabaseApi.createService(config.url)
                 api.createUser(
-                    user = updatedUser,
+                    user = SupabaseUser.fromEntity(updatedUser),
                     apiKey = config.anonKey,
                     authHeader = "Bearer ${config.anonKey}",
-                    prefer = "resolution=merge-duplicates,return=representation"
+                    prefer = "resolution=merge-duplicates,return=representation",
+                    onConflict = "id"
                 )
             } catch (e: Exception) {
                 Log.e("MailRepository", "Failed to sync password reset on Supabase public table", e)
@@ -574,9 +577,11 @@ class MailRepository(
             try {
                 val api = SupabaseApi.createService(config.url)
                 api.createUser(
-                    user = newUser,
+                    user = SupabaseUser.fromEntity(newUser),
                     apiKey = config.anonKey,
-                    authHeader = "Bearer ${config.anonKey}"
+                    authHeader = "Bearer ${config.anonKey}",
+                    prefer = "resolution=merge-duplicates,return=representation",
+                    onConflict = "id"
                 )
             } catch (e: Exception) {
                 Log.e("MailRepository", "Failed to insert user on Supabase", e)
@@ -659,12 +664,27 @@ class MailRepository(
                 
                 // 1. Ensure user exists on Supabase to prevent foreign key violation on user_id
                 if (activeUser != null) {
-                    val userFilter = "eq.${activeUser.deviceToken}"
-                    val remoteUsers = api.getUser(
-                        deviceToken = userFilter,
-                        apiKey = config.anonKey,
-                        authHeader = "Bearer ${config.anonKey}"
-                    )
+                    var remoteUsers = emptyList<UserEntity>()
+                    try {
+                        remoteUsers = api.getUserById(
+                            idFilter = "eq.${activeUser.id}",
+                            apiKey = config.anonKey,
+                            authHeader = "Bearer ${config.anonKey}"
+                        )
+                    } catch (e: Exception) {
+                        Log.w("MailRepository", "Failed to query user by ID, trying deviceToken", e)
+                    }
+                    if (remoteUsers.isEmpty()) {
+                        try {
+                            remoteUsers = api.getUser(
+                                deviceToken = "eq.${activeUser.deviceToken}",
+                                apiKey = config.anonKey,
+                                authHeader = "Bearer ${config.anonKey}"
+                            )
+                        } catch (e: Exception) {
+                            Log.w("MailRepository", "Failed to query user by deviceToken", e)
+                        }
+                    }
                     if (remoteUsers.isNotEmpty()) {
                         val remoteUser = remoteUsers.first()
                         if (remoteUser.id != activeUser.id) {
@@ -677,9 +697,11 @@ class MailRepository(
                     } else {
                         Log.i("MailRepository", "User not found on Supabase during inbox creation. Provisioning user first...")
                         val userResponse = api.createUser(
-                            user = activeUser,
+                            user = SupabaseUser.fromEntity(activeUser),
                             apiKey = config.anonKey,
-                            authHeader = "Bearer ${config.anonKey}"
+                            authHeader = "Bearer ${config.anonKey}",
+                            prefer = "resolution=merge-duplicates,return=representation",
+                            onConflict = "id"
                         )
                         if (!userResponse.isSuccessful) {
                             val errorMsg = userResponse.errorBody()?.string() ?: ""
@@ -693,7 +715,9 @@ class MailRepository(
                 val response = api.createInbox(
                     inbox = updatedInbox,
                     apiKey = config.anonKey,
-                    authHeader = "Bearer ${config.anonKey}"
+                    authHeader = "Bearer ${config.anonKey}",
+                    prefer = "resolution=merge-duplicates,return=representation",
+                    onConflict = "email_address"
                 )
                 if (response.isSuccessful) {
                     val savedInbox = response.body()?.firstOrNull() ?: updatedInbox

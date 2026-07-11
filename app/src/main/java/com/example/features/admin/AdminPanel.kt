@@ -25,10 +25,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.text.HtmlCompat
 import com.example.core.data.UserEntity
 import com.example.core.data.InboxEntity
 import com.example.core.data.MessageEntity
 import com.example.features.MainViewModel
+import com.example.core.utils.HtmlUtils.ensureUnescapedHtml
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -935,8 +937,17 @@ fun AdminMessagesTab(
 
                     Spacer(modifier = Modifier.height(4.dp))
 
+                    val plainBody = remember(message.htmlContent) {
+                        try {
+                            val unescaped = ensureUnescapedHtml(message.htmlContent ?: "")
+                            HtmlCompat.fromHtml(unescaped, HtmlCompat.FROM_HTML_MODE_LEGACY).toString()
+                                .replace('\n', ' ').trim()
+                        } catch (e: Exception) {
+                            message.htmlContent ?: ""
+                        }
+                    }
                     Text(
-                        text = message.htmlContent ?: "(Empty Body)",
+                        text = plainBody.ifBlank { "(Empty Body)" },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 3,

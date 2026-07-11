@@ -18,6 +18,25 @@ data class UserEntity(
     @Json(name = "created_at") val createdAt: String? = null
 )
 
+@JsonClass(generateAdapter = true)
+data class SupabaseUser(
+    val id: String,
+    @Json(name = "device_token") val deviceToken: String,
+    val username: String,
+    @Json(name = "is_admin") val isAdmin: Boolean,
+    @Json(name = "created_at") val createdAt: String?
+) {
+    companion object {
+        fun fromEntity(entity: UserEntity) = SupabaseUser(
+            id = entity.id,
+            deviceToken = entity.deviceToken,
+            username = entity.username,
+            isAdmin = entity.isAdmin,
+            createdAt = entity.createdAt
+        )
+    }
+}
+
 @Entity(tableName = "inboxes")
 @JsonClass(generateAdapter = true)
 data class InboxEntity(

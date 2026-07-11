@@ -145,6 +145,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        // Fetch remote inboxes whenever active user is updated (auto-login, login, or registration)
+        viewModelScope.launch {
+            activeUser.collectLatest { user ->
+                if (user != null && _isOnline.value) {
+                    repository.fetchInboxes(user.id)
+                }
+            }
+        }
+
         // Start automatic inbound mail sync and keep-alive polling loop
         startBackgroundPollingLoop()
     }
@@ -182,10 +191,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshInboxMessages() {
-        val inbox = _activeInbox.value ?: return
+        val user = activeUser.value
+        val inbox = _activeInbox.value
         viewModelScope.launch {
             _isRefreshing.value = true
-            repository.fetchMessagesForInbox(inbox.id)
+            if (user != null && _isOnline.value) {
+                repository.fetchInboxes(user.id)
+            }
+            if (inbox != null && _isOnline.value) {
+                repository.fetchMessagesForInbox(inbox.id)
+            }
             _isRefreshing.value = false
         }
     }
