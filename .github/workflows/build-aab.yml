@@ -42,20 +42,24 @@ jobs:
         fi
 
     - name: Setup Keystore for Signed Release AAB
+      id: keystore-setup
       run: |
         if [ ! -z "${{ secrets.KEYSTORE_BASE64 }}" ]; then
           echo "Decoding release keystore from GitHub Secrets..."
           echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > my-upload-key.jks
+          echo "alias=upload" >> $GITHUB_OUTPUT
         else
           echo "No release keystore secret found. Copying debug keystore to release fallback path..."
           cp debug.keystore my-upload-key.jks
+          echo "alias=androiddebugkey" >> $GITHUB_OUTPUT
         fi
 
     - name: Build Play Store AAB (Release Bundle)
       env:
-        KEYSTORE_PATH: "my-upload-key.jks"
+        KEYSTORE_PATH: "${{ github.workspace }}/my-upload-key.jks"
         STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || 'android' }}
         KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'android' }}
+        KEY_ALIAS: ${{ secrets.KEY_ALIAS || steps.keystore-setup.outputs.alias }}
       run: ./gradlew bundleRelease --no-daemon
 
     - name: Upload Play Store AAB Artifact
