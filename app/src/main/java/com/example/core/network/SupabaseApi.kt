@@ -143,6 +143,26 @@ interface SupabaseApi {
         @Header("apikey") apiKey: String
     ): retrofit2.Response<SupabaseAuthResponse>
 
+    @POST("auth/v1/signup")
+    suspend fun signUpWithPassword(
+        @Body request: SupabasePasswordAuthRequest,
+        @Header("apikey") apiKey: String
+    ): retrofit2.Response<SupabaseAuthResponse>
+
+    @POST("auth/v1/token")
+    suspend fun loginWithPassword(
+        @Query("grant_type") grantType: String = "password",
+        @Body request: SupabasePasswordAuthRequest,
+        @Header("apikey") apiKey: String
+    ): retrofit2.Response<SupabaseAuthResponse>
+
+    @PUT("auth/v1/user")
+    suspend fun updateUserPassword(
+        @Body request: SupabaseUpdateUserPasswordRequest,
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String
+    ): retrofit2.Response<Unit>
+
     companion object {
         fun createService(baseUrl: String): SupabaseApi {
             val cleanUrl = if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"
@@ -190,5 +210,17 @@ data class SupabaseAuthResponse(
 data class SupabaseUser(
     val id: String,
     val email: String?
+)
+
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class SupabasePasswordAuthRequest(
+    val email: String,
+    val password: String,
+    val data: Map<String, String>? = null
+)
+
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class SupabaseUpdateUserPasswordRequest(
+    val password: String
 )
 

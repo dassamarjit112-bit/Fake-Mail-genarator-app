@@ -196,34 +196,87 @@ class MailRepository(
         val cleanUsername = username.trim()
         val config = getSupabaseConfig()
 
-        // 1. Verify OTP first
+        var remoteUserId = UUID.randomUUID().toString()
+        var accessToken: String? = null
+
         if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
             try {
                 val api = SupabaseApi.createService(config.url)
-                val request = com.example.core.network.SupabaseVerifyRequest(
+
+                // 1. First, attempt standard password registration in Supabase Auth
+                val signUpReq = com.example.core.network.SupabasePasswordAuthRequest(
                     email = cleanEmail,
-                    token = otpCode,
-                    type = "email"
+                    password = password,
+                    data = mapOf("username" to cleanUsername)
                 )
-                val response = api.verifyOtp(request, config.anonKey)
-                if (!response.isSuccessful) {
-                    val errorBody = response.errorBody()?.string() ?: ""
-                    Log.e("MailRepository", "Supabase verifyOtp failed: ${response.code()} $errorBody")
-                    return@withContext Result.failure(Exception("Verification Failed. Please check the OTP or SMTP configurations."))
+                val signUpRes = api.signUpWithPassword(signUpReq, config.anonKey)
+
+                if (signUpRes.isSuccessful) {
+                    val authBody = signUpRes.body()
+                    remoteUserId = authBody?.user?.id ?: remoteUserId
+                    accessToken = authBody?.accessToken
+                    Log.i("MailRepository", "signUpWithPassword successful! User ID: $remoteUserId")
+                } else {
+                    val errorBody = signUpRes.errorBody()?.string() ?: ""
+                    Log.w("MailRepository", "signUpWithPassword returned non-success (user may already exist): ${signUpRes.code()} $errorBody")
+                }
+
+                // 2. If an OTP code is provided, verify it to confirm the signup
+                if (otpCode.isNotBlank()) {
+                    val verifyReq = com.example.core.network.SupabaseVerifyRequest(
+                        email = cleanEmail,
+                        token = otpCode,
+                        type = "signup"
+                    )
+                    var verifyRes = api.verifyOtp(verifyReq, config.anonKey)
+
+                    if (!verifyRes.isSuccessful) {
+                        Log.w("MailRepository", "verifyOtp with type=signup failed, trying type=email")
+                        val verifyReqEmail = verifyReq.copy(type = "email")
+                        verifyRes = api.verifyOtp(verifyReqEmail, config.anonKey)
+                    }
+
+                    if (verifyRes.isSuccessful) {
+                        val authBody = verifyRes.body()
+                        remoteUserId = authBody?.user?.id ?: remoteUserId
+                        accessToken = authBody?.accessToken
+                        Log.i("MailRepository", "OTP verification successful! User ID: $remoteUserId")
+                    } else {
+                        val errorBody = verifyRes.errorBody()?.string() ?: ""
+                        Log.e("MailRepository", "verifyOtp failed: ${verifyRes.code()} $errorBody")
+                        return@withContext Result.failure(Exception("Verification Failed: $errorBody"))
+                    }
+                }
+
+                // 3. If we obtained an access token from either step, ensure the user password is set/updated in Supabase Auth
+                if (!accessToken.isNullOrBlank()) {
+                    val updateRequest = com.example.core.network.SupabaseUpdateUserPasswordRequest(password = password)
+                    val updateResponse = api.updateUserPassword(
+                        request = updateRequest,
+                        apiKey = config.anonKey,
+                        authHeader = "Bearer $accessToken"
+                    )
+                    if (updateResponse.isSuccessful) {
+                        Log.i("MailRepository", "Confirmed and synchronized user password in Supabase Auth")
+                    } else {
+                        val errorBody = updateResponse.errorBody()?.string() ?: ""
+                        Log.e("MailRepository", "Failed to confirm password in Supabase Auth: ${updateResponse.code()} $errorBody")
+                    }
                 }
             } catch (e: Exception) {
-                Log.e("MailRepository", "Exception during verifyOtp", e)
+                Log.e("MailRepository", "Exception during registerUser on Supabase Auth", e)
                 return@withContext Result.failure(e)
             }
         } else {
+            // Local fallback validation
             val savedOtp = sharedPrefs.getString("local_otp_$cleanEmail", null)
             if (savedOtp != otpCode) {
                 return@withContext Result.failure(Exception("Invalid verification code. Please try again."))
             }
         }
 
-        // 2. Create UserEntity
-        val userId = UUID.randomUUID().toString()
+        // 4. Create UserEntity with the final ID
+        val userId = remoteUserId
         val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
         }
@@ -241,17 +294,18 @@ class MailRepository(
         userDao.clearAllUsers() // Ensure clean session
         userDao.insertUser(newUser)
 
-        // Save to Supabase
+        // Save to Supabase public users table
         if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
             try {
                 val api = SupabaseApi.createService(config.url)
                 api.createUser(
                     user = newUser,
                     apiKey = config.anonKey,
-                    authHeader = "Bearer ${config.anonKey}"
+                    authHeader = "Bearer ${config.anonKey}",
+                    prefer = "resolution=merge-duplicates,return=representation"
                 )
             } catch (e: Exception) {
-                Log.e("MailRepository", "Failed to insert user on Supabase", e)
+                Log.e("MailRepository", "Failed to insert user into public table on Supabase", e)
             }
         }
 
@@ -263,8 +317,99 @@ class MailRepository(
         password: String
     ): Result<UserEntity> = withContext(Dispatchers.IO) {
         val cleanIdentifier = identifier.trim().lowercase()
+        val config = getSupabaseConfig()
 
-        // First find user locally by username or email
+        // 1. If Supabase is enabled, attempt Supabase Auth password login first
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+
+                // Resolve identifier to email address first by querying the public users table.
+                var resolvedEmail = cleanIdentifier
+                var matchedUser: UserEntity? = null
+
+                val remoteUsersByEmail = api.getUser(
+                    deviceToken = "eq.$cleanIdentifier",
+                    apiKey = config.anonKey,
+                    authHeader = "Bearer ${config.anonKey}"
+                )
+
+                if (remoteUsersByEmail.isNotEmpty()) {
+                    matchedUser = remoteUsersByEmail.first()
+                    resolvedEmail = matchedUser.deviceToken
+                } else {
+                    // Try to search by username
+                    val remoteUsersByUsername = api.searchUsers(
+                        usernameQuery = "eq.$cleanIdentifier",
+                        apiKey = config.anonKey,
+                        authHeader = "Bearer ${config.anonKey}"
+                    )
+                    if (remoteUsersByUsername.isNotEmpty()) {
+                        matchedUser = remoteUsersByUsername.first()
+                        resolvedEmail = matchedUser.deviceToken
+                    }
+                }
+
+                // Perform password login using Supabase Auth
+                val authRequest = com.example.core.network.SupabasePasswordAuthRequest(
+                    email = resolvedEmail,
+                    password = password
+                )
+                val authResponse = api.loginWithPassword(
+                    grantType = "password",
+                    request = authRequest,
+                    apiKey = config.anonKey
+                )
+
+                if (authResponse.isSuccessful) {
+                    val authBody = authResponse.body()
+                    val authUser = authBody?.user
+                    if (authUser != null) {
+                        // Construct UserEntity
+                        val finalUser = matchedUser ?: UserEntity(
+                            id = authUser.id,
+                            deviceToken = resolvedEmail,
+                            username = resolvedEmail.substringBefore("@"),
+                            password = password,
+                            isAdmin = false,
+                            createdAt = null
+                        )
+
+                        // Sync password locally
+                        val userWithCorrectPassword = finalUser.copy(password = password)
+
+                        userDao.clearAllUsers()
+                        userDao.insertUser(userWithCorrectPassword)
+
+                        // Sync updated credentials back to public table
+                        try {
+                            api.createUser(
+                                user = userWithCorrectPassword,
+                                apiKey = config.anonKey,
+                                authHeader = "Bearer ${config.anonKey}",
+                                prefer = "resolution=merge-duplicates,return=representation"
+                            )
+                        } catch (ex: Exception) {
+                            Log.e("MailRepository", "Failed to sync password to public user table", ex)
+                        }
+
+                        return@withContext Result.success(userWithCorrectPassword)
+                    }
+                } else {
+                    val errorBody = authResponse.errorBody()?.string() ?: ""
+                    Log.e("MailRepository", "Supabase Auth password login failed: ${authResponse.code()} $errorBody")
+
+                    // If Supabase specifically rejected credentials, return failure immediately.
+                    if (authResponse.code() == 400 || errorBody.contains("invalid_credentials")) {
+                        return@withContext Result.failure(Exception("Incorrect password. Please try again."))
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Exception during Supabase Auth password login, falling back to local...", e)
+            }
+        }
+
+        // 2. Fallback to Local Auth (offline or when Supabase is disabled)
         val localUser = userDao.getUserByIdentifier(cleanIdentifier)
         if (localUser != null) {
             if (localUser.password == password) {
@@ -273,39 +418,6 @@ class MailRepository(
                 return@withContext Result.success(localUser)
             } else {
                 return@withContext Result.failure(Exception("Incorrect password. Please try again."))
-            }
-        }
-
-        // If not found locally, and Supabase is enabled, we could query from Supabase
-        val config = getSupabaseConfig()
-        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
-            try {
-                val api = SupabaseApi.createService(config.url)
-                val remoteUsers = api.getUser(
-                    deviceToken = "eq.$cleanIdentifier",
-                    apiKey = config.anonKey,
-                    authHeader = "Bearer ${config.anonKey}"
-                )
-                val userToVerify = remoteUsers.firstOrNull() ?: run {
-                    val remoteUsersByUsername = api.getUser(
-                        deviceToken = "eq.$cleanIdentifier",
-                        apiKey = config.anonKey,
-                        authHeader = "Bearer ${config.anonKey}"
-                    )
-                    remoteUsersByUsername.firstOrNull()
-                }
-
-                if (userToVerify != null) {
-                    if (userToVerify.password == password) {
-                        userDao.clearAllUsers()
-                        userDao.insertUser(userToVerify)
-                        return@withContext Result.success(userToVerify)
-                    } else {
-                        return@withContext Result.failure(Exception("Incorrect password. Please try again."))
-                    }
-                }
-            } catch (e: Exception) {
-                Log.e("MailRepository", "Failed to login with Supabase", e)
             }
         }
 
@@ -318,12 +430,54 @@ class MailRepository(
     ): Result<Boolean> = withContext(Dispatchers.IO) {
         val cleanEmail = email.trim().lowercase()
         val localUser = userDao.getUserByIdentifier(cleanEmail)
-        if (localUser != null) {
-            val updatedUser = localUser.copy(password = newPassword)
-            userDao.insertUser(updatedUser)
-            return@withContext Result.success(true)
+
+        var userEntity = localUser
+
+        val config = getSupabaseConfig()
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                val remoteUsers = api.getUser(
+                    deviceToken = "eq.$cleanEmail",
+                    apiKey = config.anonKey,
+                    authHeader = "Bearer ${config.anonKey}"
+                )
+                val remoteUser = remoteUsers.firstOrNull()
+                if (remoteUser != null) {
+                    userEntity = remoteUser
+                }
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Failed to query user for password reset on Supabase", e)
+            }
         }
-        return@withContext Result.failure(Exception("No account with email '$cleanEmail' was found."))
+
+        val finalUser = userEntity ?: UserEntity(
+            id = UUID.randomUUID().toString(),
+            deviceToken = cleanEmail,
+            username = cleanEmail.substringBefore("@"),
+            password = newPassword,
+            isAdmin = false,
+            createdAt = null
+        )
+
+        val updatedUser = finalUser.copy(password = newPassword)
+        userDao.insertUser(updatedUser)
+
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                api.createUser(
+                    user = updatedUser,
+                    apiKey = config.anonKey,
+                    authHeader = "Bearer ${config.anonKey}",
+                    prefer = "resolution=merge-duplicates,return=representation"
+                )
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Failed to sync password reset on Supabase public table", e)
+            }
+        }
+
+        return@withContext Result.success(true)
     }
 
     private suspend fun getOrCreateUserForEmail(email: String, presetUserId: String? = null): UserEntity {
@@ -449,15 +603,14 @@ class MailRepository(
         }
         val timestamp = sdf.format(Date())
 
-        val newInbox = InboxEntity(
+        var finalUserId = userId
+        val activeUser = userDao.getActiveUser()
+        var updatedInbox = InboxEntity(
             id = inboxId,
-            userId = userId,
+            userId = finalUserId,
             emailAddress = cleanEmail,
             createdAt = timestamp
         )
-
-        // Save locally
-        inboxDao.insertInbox(newInbox)
 
         val config = getSupabaseConfig()
         if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
@@ -465,7 +618,6 @@ class MailRepository(
                 val api = SupabaseApi.createService(config.url)
                 
                 // 1. Ensure user exists on Supabase to prevent foreign key violation on user_id
-                val activeUser = userDao.getActiveUser()
                 if (activeUser != null) {
                     val userFilter = "eq.${activeUser.deviceToken}"
                     val remoteUsers = api.getUser(
@@ -473,7 +625,16 @@ class MailRepository(
                         apiKey = config.anonKey,
                         authHeader = "Bearer ${config.anonKey}"
                     )
-                    if (remoteUsers.isEmpty()) {
+                    if (remoteUsers.isNotEmpty()) {
+                        val remoteUser = remoteUsers.first()
+                        if (remoteUser.id != activeUser.id) {
+                            Log.i("MailRepository", "User ID mismatch. Updating local active user ID to match remote: ${remoteUser.id}")
+                            userDao.clearAllUsers()
+                            userDao.insertUser(activeUser.copy(id = remoteUser.id))
+                            finalUserId = remoteUser.id
+                            updatedInbox = updatedInbox.copy(userId = finalUserId)
+                        }
+                    } else {
                         Log.i("MailRepository", "User not found on Supabase during inbox creation. Provisioning user first...")
                         val userResponse = api.createUser(
                             user = activeUser,
@@ -490,12 +651,12 @@ class MailRepository(
 
                 // 2. Insert the inbox
                 val response = api.createInbox(
-                    inbox = newInbox,
+                    inbox = updatedInbox,
                     apiKey = config.anonKey,
                     authHeader = "Bearer ${config.anonKey}"
                 )
                 if (response.isSuccessful) {
-                    val savedInbox = response.body()?.firstOrNull() ?: newInbox
+                    val savedInbox = response.body()?.firstOrNull() ?: updatedInbox
                     inboxDao.insertInbox(savedInbox)
                     return@withContext savedInbox
                 } else {
@@ -509,7 +670,9 @@ class MailRepository(
             }
         }
 
-        return@withContext newInbox
+        // Save locally
+        inboxDao.insertInbox(updatedInbox)
+        return@withContext updatedInbox
     }
 
     suspend fun fetchInboxes(userId: String) = withContext(Dispatchers.IO) {
@@ -517,8 +680,28 @@ class MailRepository(
         if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
             try {
                 val api = SupabaseApi.createService(config.url)
+                val activeUser = userDao.getActiveUser()
+                var finalUserId = userId
+                if (activeUser != null) {
+                    val userFilter = "eq.${activeUser.deviceToken}"
+                    val remoteUsers = api.getUser(
+                        deviceToken = userFilter,
+                        apiKey = config.anonKey,
+                        authHeader = "Bearer ${config.anonKey}"
+                    )
+                    if (remoteUsers.isNotEmpty()) {
+                        val remoteUser = remoteUsers.first()
+                        if (remoteUser.id != activeUser.id) {
+                            Log.i("MailRepository", "User ID mismatch on fetch. Updating local active user ID: ${remoteUser.id}")
+                            userDao.clearAllUsers()
+                            userDao.insertUser(activeUser.copy(id = remoteUser.id))
+                            finalUserId = remoteUser.id
+                        }
+                    }
+                }
+
                 val remoteInboxes = api.getInboxes(
-                    userIdFilter = "eq.$userId",
+                    userIdFilter = "eq.$finalUserId",
                     apiKey = config.anonKey,
                     authHeader = "Bearer ${config.anonKey}"
                 )

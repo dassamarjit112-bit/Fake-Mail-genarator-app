@@ -21,7 +21,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -349,6 +353,7 @@ fun MailsScreen(
         ) {
             // Active Email Display Card (Bento Style)
             item {
+                val isDarkTheme by viewModel.isDarkMode.collectAsState()
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -362,110 +367,170 @@ fun MailsScreen(
                         containerColor = MaterialTheme.colorScheme.surface
                     )
                 ) {
-                    Column(
-                        modifier = Modifier.padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .drawBehind {
+                                // Draw an elegant envelope V-flap on the background of the card
+                                val flapColor = if (isDarkTheme) Color(0xFF232527) else Color(0xFFF1F3F4)
+                                val strokeColor = if (isDarkTheme) Color(0xFF323437) else Color(0xFFE2E4E7)
+                                val path = Path().apply {
+                                    moveTo(0f, 0f)
+                                    lineTo(size.width, 0f)
+                                    lineTo(size.width, size.height * 0.15f)
+                                    quadraticBezierTo(
+                                        size.width / 2f, size.height * 0.45f,
+                                        0f, size.height * 0.15f
+                                    )
+                                    close()
+                                }
+                                drawPath(path = path, color = flapColor)
+                                drawPath(
+                                    path = path,
+                                    color = strokeColor,
+                                    style = Stroke(width = 1.5.dp.toPx())
+                                )
+                            }
+                            .padding(24.dp)
                     ) {
-                        Text(
-                            text = "ACTIVE INBOX",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.padding(bottom = 8.dp)
-                        )
-
-                        // Green pulsing status dot to match HTML
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier.padding(bottom = 4.dp)
+                        // More options button on the top right
+                        IconButton(
+                            onClick = {
+                                showEmailPopup = true
+                                AppSoundPlayer.playTap()
+                            },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(40.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(RoundedCornerShape(50))
-                                    .background(Color(0xFF22C55E))
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Cloud Sync Active",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "More options",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
 
-                        AnimatedContent(
-                            targetState = activeInbox,
-                            transitionSpec = {
-                                fadeIn() togetherWith fadeOut()
-                            },
-                            label = "ActiveEmail"
-                        ) { inbox ->
-                            if (inbox != null) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(
-                                        text = inbox.emailAddress,
-                                        style = MaterialTheme.typography.titleLarge.copy(
-                                            fontSize = 20.sp,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.ExtraBold
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.padding(vertical = 12.dp)
-                                    )
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            // Green Pocket Envelope Icon with bookmark flag
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 16.dp, bottom = 12.dp)
+                                    .size(90.dp)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFF22C55E), Color(0xFF00C853))
+                                        )
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Email,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(44.dp)
+                                )
 
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                // Bookmark Flag / Ribbon decoration on top right
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 8.dp)
+                                        .size(14.dp, 20.dp)
+                                        .drawBehind {
+                                            val flagPath = Path().apply {
+                                                moveTo(0f, 0f)
+                                                lineTo(size.width, 0f)
+                                                lineTo(size.width, size.height)
+                                                lineTo(size.width / 2f, size.height * 0.7f)
+                                                lineTo(0f, size.height)
+                                                close()
+                                            }
+                                            drawPath(path = flagPath, color = Color(0xFFD1D5DB))
+                                        }
+                                )
+                            }
+
+                            AnimatedContent(
+                                targetState = activeInbox,
+                                transitionSpec = {
+                                    fadeIn() togetherWith fadeOut()
+                                },
+                                label = "ActiveEmail"
+                            ) { inbox ->
+                                if (inbox != null) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
+                                        Text(
+                                            text = inbox.emailAddress,
+                                            style = MaterialTheme.typography.titleLarge.copy(
+                                                fontSize = 22.sp,
+                                                fontWeight = FontWeight.Black,
+                                                letterSpacing = 0.5.sp
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+                                        )
+
+                                        Text(
+                                            text = "Your Temporary Email Address",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                            fontFamily = FontFamily.Monospace,
+                                            modifier = Modifier.padding(bottom = 20.dp)
+                                        )
+
                                         Button(
                                             onClick = { copyToClipboard(inbox.emailAddress) },
                                             colors = ButtonDefaults.buttonColors(
-                                                containerColor = MaterialTheme.colorScheme.primary,
+                                                containerColor = Color(0xFF00C853),
                                                 contentColor = Color.White
                                             ),
-                                            shape = RoundedCornerShape(16.dp),
+                                            shape = RoundedCornerShape(18.dp),
                                             modifier = Modifier
-                                                .weight(1f)
+                                                .fillMaxWidth()
+                                                .height(52.dp)
                                                 .testTag("copy_email_button")
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.ContentCopy,
                                                 contentDescription = "Copy",
-                                                modifier = Modifier.size(16.dp)
+                                                modifier = Modifier.size(18.dp)
                                             )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Copy Email", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                                        }
-
-                                        FilledTonalIconButton(
-                                            onClick = {
-                                                viewModel.refreshInboxMessages()
-                                                AppSoundPlayer.playTap()
-                                            },
-                                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                                containerColor = MaterialTheme.colorScheme.surfaceVariant
-                                            ),
-                                            shape = RoundedCornerShape(16.dp),
-                                            modifier = Modifier
-                                                .size(48.dp)
-                                                .testTag("test_email_trigger")
-                                        ) {
-                                            Icon(Icons.Default.Refresh, contentDescription = "Refresh mailbox", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "Copy Email",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
                                         }
                                     }
+                                } else {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.padding(vertical = 12.dp)
+                                    ) {
+                                        Text(
+                                            text = "No Active Inbox Selected",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "Select or generate a mailbox to begin.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                        )
+                                    }
                                 }
-                            } else {
-                                Text(
-                                    text = "No Active Inbox Selected",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(vertical = 12.dp)
-                                )
                             }
                         }
                     }
