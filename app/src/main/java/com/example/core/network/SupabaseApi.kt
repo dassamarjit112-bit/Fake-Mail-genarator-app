@@ -218,11 +218,11 @@ data class SupabaseAuthResponse(
     @com.squareup.moshi.Json(name = "access_token") val accessToken: String?,
     @com.squareup.moshi.Json(name = "refresh_token") val refreshToken: String?,
     @com.squareup.moshi.Json(name = "expires_in") val expiresIn: Long?,
-    val user: SupabaseUser?
+    val user: SupabaseAuthUser?
 )
 
 @com.squareup.moshi.JsonClass(generateAdapter = true)
-data class SupabaseUser(
+data class SupabaseAuthUser(
     val id: String,
     val email: String?
 )
