@@ -52,8 +52,10 @@ fun AccountScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        viewModel.syncUserProfile()
+    LaunchedEffect(showAdminPanel) {
+        if (!showAdminPanel) {
+            viewModel.syncUserProfile()
+        }
     }
 
     LaunchedEffect(config) {

@@ -233,6 +233,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun verifyOtpForReset(email: String, code: String, onResult: (Result<Boolean>) -> Unit) {
+        viewModelScope.launch {
+            val result = repository.verifyOtpForReset(email, code)
+            onResult(result)
+        }
+    }
+
     fun registerUser(
         email: String,
         username: String,

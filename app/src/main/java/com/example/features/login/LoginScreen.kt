@@ -63,6 +63,8 @@ fun LoginScreen(
     var registerOtp by remember { mutableStateOf("") }
     var forgotEmail by remember { mutableStateOf("") }
     var forgotNewPassword by remember { mutableStateOf("") }
+    var forgotOtpCode by remember { mutableStateOf("") }
+    var isForgotOtpSent by remember { mutableStateOf(false) }
 
     // UI flags
     var isPasswordVisible by remember { mutableStateOf(false) }
@@ -656,6 +658,7 @@ fun LoginScreen(
                                             )
                                         },
                                         singleLine = true,
+                                        enabled = !isForgotOtpSent,
                                         keyboardOptions = KeyboardOptions(
                                             keyboardType = KeyboardType.Email,
                                             imeAction = ImeAction.Next
@@ -664,74 +667,178 @@ fun LoginScreen(
                                         modifier = Modifier.fillMaxWidth().testTag("forgot_email")
                                     )
 
-                                    // NEW PASSWORD
-                                    OutlinedTextField(
-                                        value = forgotNewPassword,
-                                        onValueChange = { forgotNewPassword = it },
-                                        label = { Text("New Password") },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Lock,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
-                                        },
-                                        visualTransformation = PasswordVisualTransformation(),
-                                        singleLine = true,
-                                        keyboardOptions = KeyboardOptions(
-                                            keyboardType = KeyboardType.Password,
-                                            imeAction = ImeAction.Done
-                                        ),
-                                        shape = RoundedCornerShape(16.dp),
-                                        modifier = Modifier.fillMaxWidth().testTag("forgot_new_password")
-                                    )
-
-                                    Spacer(modifier = Modifier.height(8.dp))
-
-                                    // ACTIONRESET
-                                    Button(
-                                        onClick = {
-                                            if (forgotEmail.isBlank() || forgotNewPassword.isBlank()) {
-                                                AppSoundPlayer.playDelete()
-                                                Toast.makeText(context, "Please fill in all fields", Toast.LENGTH_SHORT).show()
-                                                return@Button
-                                            }
-                                            isWorking = true
-                                            viewModel.resetPassword(forgotEmail, forgotNewPassword) { result ->
-                                                isWorking = false
-                                                result.fold(
-                                                    onSuccess = {
-                                                        AppSoundPlayer.playSuccess()
-                                                        Toast.makeText(context, "Password updated! Please log in.", Toast.LENGTH_LONG).show()
-                                                        screenMode = "login"
-                                                        forgotEmail = ""
-                                                        forgotNewPassword = ""
-                                                    },
-                                                    onFailure = { err ->
-                                                        AppSoundPlayer.playDelete()
-                                                        Toast.makeText(context, err.localizedMessage ?: "Failed to reset password", Toast.LENGTH_LONG).show()
-                                                    }
+                                    if (!isForgotOtpSent) {
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Button(
+                                            onClick = {
+                                                if (forgotEmail.isBlank() || !android.util.Patterns.EMAIL_ADDRESS.matcher(forgotEmail).matches()) {
+                                                    AppSoundPlayer.playDelete()
+                                                    Toast.makeText(context, "Please enter a valid email address", Toast.LENGTH_SHORT).show()
+                                                    return@Button
+                                                }
+                                                isWorking = true
+                                                viewModel.sendOtp(forgotEmail) { result ->
+                                                    isWorking = false
+                                                    result.fold(
+                                                        onSuccess = { otp ->
+                                                            AppSoundPlayer.playSuccess()
+                                                            isForgotOtpSent = true
+                                                            if (otp != null) {
+                                                                Toast.makeText(context, "OTP Sent: $otp", Toast.LENGTH_LONG).show()
+                                                            } else {
+                                                                Toast.makeText(context, "OTP verification code sent to your email!", Toast.LENGTH_LONG).show()
+                                                            }
+                                                        },
+                                                        onFailure = { err ->
+                                                            AppSoundPlayer.playDelete()
+                                                            Toast.makeText(context, "Failed to send OTP: ${err.localizedMessage}", Toast.LENGTH_LONG).show()
+                                                        }
+                                                    )
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(52.dp)
+                                                .testTag("send_forgot_otp_button"),
+                                            shape = RoundedCornerShape(16.dp),
+                                            enabled = !isWorking
+                                        ) {
+                                            if (isWorking) {
+                                                CircularProgressIndicator(
+                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.size(24.dp)
+                                                )
+                                            } else {
+                                                Text(
+                                                    "Send Reset OTP",
+                                                    fontWeight = FontWeight.Bold,
+                                                    style = MaterialTheme.typography.titleMedium
                                                 )
                                             }
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(52.dp)
-                                            .testTag("reset_password_button"),
-                                        shape = RoundedCornerShape(16.dp),
-                                        enabled = !isWorking
-                                    ) {
-                                        if (isWorking) {
-                                            CircularProgressIndicator(
-                                                color = MaterialTheme.colorScheme.onPrimary,
-                                                modifier = Modifier.size(24.dp)
-                                            )
-                                        } else {
-                                            Text(
-                                                "Reset & Update Password",
-                                                fontWeight = FontWeight.Bold,
-                                                style = MaterialTheme.typography.titleMedium
-                                            )
+                                        }
+                                    } else {
+                                        Spacer(modifier = Modifier.height(12.dp))
+
+                                        // OTP CODE INPUT
+                                        OutlinedTextField(
+                                            value = forgotOtpCode,
+                                            onValueChange = { forgotOtpCode = it },
+                                            label = { Text("Verification OTP Code") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Default.Key,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(
+                                                keyboardType = KeyboardType.Number,
+                                                imeAction = ImeAction.Next
+                                             ),
+                                            shape = RoundedCornerShape(16.dp),
+                                            modifier = Modifier.fillMaxWidth().testTag("forgot_otp_code")
+                                        )
+
+                                        Spacer(modifier = Modifier.height(12.dp))
+
+                                        // NEW PASSWORD
+                                        OutlinedTextField(
+                                            value = forgotNewPassword,
+                                            onValueChange = { forgotNewPassword = it },
+                                            label = { Text("New Password") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Lock,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            },
+                                            visualTransformation = PasswordVisualTransformation(),
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(
+                                                keyboardType = KeyboardType.Password,
+                                                imeAction = ImeAction.Done
+                                            ),
+                                            shape = RoundedCornerShape(16.dp),
+                                            modifier = Modifier.fillMaxWidth().testTag("forgot_new_password")
+                                        )
+
+                                        Spacer(modifier = Modifier.height(16.dp))
+
+                                        // ACTION RESET
+                                        Button(
+                                            onClick = {
+                                                if (forgotEmail.isBlank() || forgotOtpCode.isBlank() || forgotNewPassword.isBlank()) {
+                                                    AppSoundPlayer.playDelete()
+                                                    Toast.makeText(context, "Please fill in all fields", Toast.LENGTH_SHORT).show()
+                                                    return@Button
+                                                }
+                                                isWorking = true
+                                                // Step 1: Verify OTP first
+                                                viewModel.verifyOtpForReset(forgotEmail, forgotOtpCode) { otpResult ->
+                                                    otpResult.fold(
+                                                        onSuccess = {
+                                                            // Step 2: Reset Password
+                                                            viewModel.resetPassword(forgotEmail, forgotNewPassword) { resetResult ->
+                                                                isWorking = false
+                                                                resetResult.fold(
+                                                                    onSuccess = {
+                                                                        AppSoundPlayer.playSuccess()
+                                                                        Toast.makeText(context, "Password updated successfully! Please log in.", Toast.LENGTH_LONG).show()
+                                                                        screenMode = "login"
+                                                                        forgotEmail = ""
+                                                                        forgotOtpCode = ""
+                                                                        forgotNewPassword = ""
+                                                                        isForgotOtpSent = false
+                                                                    },
+                                                                    onFailure = { err ->
+                                                                        AppSoundPlayer.playDelete()
+                                                                        Toast.makeText(context, err.localizedMessage ?: "Failed to reset password", Toast.LENGTH_LONG).show()
+                                                                    }
+                                                                )
+                                                            }
+                                                        },
+                                                        onFailure = { err ->
+                                                            isWorking = false
+                                                            AppSoundPlayer.playDelete()
+                                                            Toast.makeText(context, "OTP Verification Failed: ${err.localizedMessage}", Toast.LENGTH_LONG).show()
+                                                        }
+                                                    )
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(52.dp)
+                                                .testTag("reset_password_button"),
+                                            shape = RoundedCornerShape(16.dp),
+                                            enabled = !isWorking
+                                        ) {
+                                            if (isWorking) {
+                                                CircularProgressIndicator(
+                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.size(24.dp)
+                                                )
+                                            } else {
+                                                Text(
+                                                    "Reset & Update Password",
+                                                    fontWeight = FontWeight.Bold,
+                                                    style = MaterialTheme.typography.titleMedium
+                                                )
+                                            }
+                                        }
+
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                         
+                                        // Resend / Change Email option
+                                        TextButton(
+                                            onClick = {
+                                                isForgotOtpSent = false
+                                                forgotOtpCode = ""
+                                            },
+                                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                                        ) {
+                                            Text("Change Email or Resend OTP")
                                         }
                                     }
                                 }
