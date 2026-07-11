@@ -145,10 +145,7 @@ class MailRepository(
                 return@withContext Result.failure(e)
             }
         } else {
-            // Local high-fidelity simulation: generate a beautiful random 6-digit OTP code and save it
-            val localOtp = (100000..999999).random().toString()
-            sharedPrefs.edit().putString("local_otp_$cleanEmail", localOtp).apply()
-            return@withContext Result.success(localOtp)
+            return@withContext Result.failure(Exception("Authentication requires a secure, live Supabase backend connection. Offline/demo OTP mode is disabled for security reasons."))
         }
     }
 
@@ -181,12 +178,7 @@ class MailRepository(
                 return@withContext Result.failure(e)
             }
         } else {
-            val savedOtp = sharedPrefs.getString("local_otp_$cleanEmail", null)
-            if (savedOtp != null && savedOtp == code) {
-                val user = getOrCreateUserForEmail(cleanEmail, UUID.randomUUID().toString())
-                return@withContext Result.success(user)
-            }
-            return@withContext Result.failure(Exception("Invalid verification code. Please check the code and try again."))
+            return@withContext Result.failure(Exception("Authentication requires a secure, live Supabase backend connection. Offline/demo OTP mode is disabled for security reasons."))
         }
     }
 
@@ -317,11 +309,7 @@ class MailRepository(
                 return@withContext Result.failure(e)
             }
         } else {
-            // Local fallback validation
-            val savedOtp = sharedPrefs.getString("local_otp_$cleanEmail", null)
-            if (savedOtp != otpCode) {
-                return@withContext Result.failure(Exception("Invalid verification code. Please try again."))
-            }
+            return@withContext Result.failure(Exception("User registration requires a secure, live Supabase backend connection. Offline/demo OTP mode is disabled for security reasons."))
         }
 
         // 4. Create UserEntity with the final ID
@@ -588,23 +576,7 @@ class MailRepository(
                 return@withContext Result.failure(e)
             }
         } else {
-            // Local fallback logic
-            val savedOtp = sharedPrefs.getString("local_otp_$cleanEmail", null)
-            if (savedOtp != otpCode) {
-                return@withContext Result.failure(Exception("Invalid verification code. Please check the code and try again."))
-            }
-            
-            val localUser = userDao.getUserByIdentifier(cleanEmail)
-            val updatedUser = UserEntity(
-                id = localUser?.id ?: UUID.randomUUID().toString(),
-                deviceToken = cleanEmail,
-                username = localUser?.username ?: cleanEmail.substringBefore("@"),
-                password = newPassword,
-                isAdmin = localUser?.isAdmin ?: false,
-                createdAt = localUser?.createdAt
-            )
-            userDao.replaceActiveUser(updatedUser)
-            return@withContext Result.success(true)
+            return@withContext Result.failure(Exception("Password reset requires a secure, live Supabase backend connection. Offline/demo OTP mode is disabled for security reasons."))
         }
     }
 
@@ -639,11 +611,7 @@ class MailRepository(
                 return@withContext Result.failure(e)
             }
         } else {
-            val savedOtp = sharedPrefs.getString("local_otp_$cleanEmail", null)
-            if (savedOtp != null && savedOtp == code) {
-                return@withContext Result.success(true)
-            }
-            return@withContext Result.failure(Exception("Invalid verification code. Please check the code and try again."))
+            return@withContext Result.failure(Exception("Password reset verification requires a secure, live Supabase backend connection. Offline/demo OTP mode is disabled for security reasons."))
         }
     }
 

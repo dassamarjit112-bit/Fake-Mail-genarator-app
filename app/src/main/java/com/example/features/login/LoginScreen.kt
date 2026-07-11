@@ -109,11 +109,7 @@ fun LoginScreen(
                     AppSoundPlayer.playSuccess()
                     isOtpSent = true
                     countdownTime = 60
-                    if (otp != null) {
-                        Toast.makeText(context, "Verification code sent: $otp\n(Check spam folder if message not found)", Toast.LENGTH_LONG).show()
-                    } else {
-                        Toast.makeText(context, "Verification code sent to your email!\n(Check spam folder if message not found)", Toast.LENGTH_LONG).show()
-                    }
+                    Toast.makeText(context, "Verification code sent to your email!\n(Check spam folder if message not found)", Toast.LENGTH_LONG).show()
                 },
                 onFailure = { err ->
                     AppSoundPlayer.playDelete()
@@ -683,11 +679,7 @@ fun LoginScreen(
                                                         onSuccess = { otp ->
                                                             AppSoundPlayer.playSuccess()
                                                             isForgotOtpSent = true
-                                                            if (otp != null) {
-                                                                Toast.makeText(context, "OTP Sent: $otp\n(Check spam folder if message not found)", Toast.LENGTH_LONG).show()
-                                                            } else {
-                                                                Toast.makeText(context, "OTP verification code sent to your email!\n(Check spam folder if message not found)", Toast.LENGTH_LONG).show()
-                                                            }
+                                                             Toast.makeText(context, "OTP verification code sent to your email! (Check spam folder if message not found)", Toast.LENGTH_LONG).show()
                                                         },
                                                         onFailure = { err ->
                                                             AppSoundPlayer.playDelete()
