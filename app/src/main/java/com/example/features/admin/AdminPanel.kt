@@ -444,7 +444,7 @@ fun AdminAccountsTab(
         if (searchQuery.isBlank()) users
         else users.filter {
             it.username.contains(searchQuery, ignoreCase = true) ||
-                    it.deviceToken.contains(searchQuery, ignoreCase = true) ||
+                    (it.deviceToken?.contains(searchQuery, ignoreCase = true) == true) ||
                     it.id.contains(searchQuery, ignoreCase = true)
         }
     }

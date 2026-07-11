@@ -77,8 +77,8 @@ class MailRepository(
             if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
                 try {
                     val api = SupabaseApi.createService(config.url)
-                    val remoteUsers = api.getUser(
-                        deviceToken = "eq.${localUser.deviceToken}",
+                    val remoteUsers = api.getUserById(
+                        idFilter = "eq.${localUser.id}",
                         apiKey = config.anonKey,
                         authHeader = "Bearer ${config.anonKey}"
                     )
@@ -103,15 +103,17 @@ class MailRepository(
         if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
             try {
                 val api = SupabaseApi.createService(config.url)
-                val remoteUsers = api.getUser(
-                    deviceToken = "eq.${localUser.deviceToken}",
+                val remoteUsers = api.getUserById(
+                    idFilter = "eq.${localUser.id}",
                     apiKey = config.anonKey,
                     authHeader = "Bearer ${config.anonKey}"
                 )
                 if (remoteUsers.isNotEmpty()) {
                     val remoteUser = remoteUsers.first()
-                    userDao.clearAllUsers()
-                    userDao.insertUser(remoteUser)
+                    val activeUser = userDao.getActiveUser()
+                    if (activeUser != null && activeUser.id == remoteUser.id) {
+                        userDao.replaceActiveUser(remoteUser)
+                    }
                 }
             } catch (e: Exception) {
                 Log.e("MailRepository", "Failed to sync user profile", e)
@@ -337,8 +339,7 @@ class MailRepository(
         )
 
         // Save locally
-        userDao.clearAllUsers() // Ensure clean session
-        userDao.insertUser(newUser)
+        userDao.replaceActiveUser(newUser) // Ensure clean session atomically
 
         // Save to Supabase public users table
         if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
@@ -405,7 +406,7 @@ class MailRepository(
                         )
                         if (remoteUsersByUsername.isNotEmpty()) {
                             matchedUser = remoteUsersByUsername.first()
-                            resolvedEmail = matchedUser.deviceToken
+                            resolvedEmail = matchedUser.deviceToken ?: ""
                         }
                     } catch (e: Exception) {
                         Log.w("MailRepository", "Lookup profile by username failed", e)
@@ -440,8 +441,7 @@ class MailRepository(
                         // Sync password locally
                         val userWithCorrectPassword = finalUser.copy(password = password)
 
-                        userDao.clearAllUsers()
-                        userDao.insertUser(userWithCorrectPassword)
+                        userDao.replaceActiveUser(userWithCorrectPassword)
 
                         // Sync updated credentials back to public table
                         try {
@@ -480,8 +480,7 @@ class MailRepository(
         val localUser = userDao.getUserByIdentifier(cleanIdentifier)
         if (localUser != null) {
             if (localUser.password == password) {
-                userDao.clearAllUsers()
-                userDao.insertUser(localUser)
+                userDao.replaceActiveUser(localUser)
                 return@withContext Result.success(localUser)
             } else {
                 return@withContext Result.failure(Exception("Incorrect password. Please try again."))
@@ -571,8 +570,7 @@ class MailRepository(
                 )
                 
                 // 4. Save locally and sync/merge to Supabase public users table
-                userDao.clearAllUsers()
-                userDao.insertUser(updatedUser)
+                userDao.replaceActiveUser(updatedUser)
                 
                 api.createUser(
                     user = SupabaseUser.fromEntity(updatedUser),
@@ -604,8 +602,7 @@ class MailRepository(
                 isAdmin = localUser?.isAdmin ?: false,
                 createdAt = localUser?.createdAt
             )
-            userDao.clearAllUsers()
-            userDao.insertUser(updatedUser)
+            userDao.replaceActiveUser(updatedUser)
             return@withContext Result.success(true)
         }
     }
@@ -659,9 +656,6 @@ class MailRepository(
             return activeUser
         }
         
-        // Clear existing local users to ensure clean state
-        userDao.clearAllUsers()
-        
         // Query Supabase rest table to see if user already exists
         if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
             try {
@@ -673,7 +667,7 @@ class MailRepository(
                 )
                 if (remoteUsers.isNotEmpty()) {
                     val user = remoteUsers.first()
-                    userDao.insertUser(user)
+                    userDao.replaceActiveUser(user)
                     return user
                 }
             } catch (e: Exception) {
@@ -696,7 +690,7 @@ class MailRepository(
         )
         
         // Save locally
-        userDao.insertUser(newUser)
+        userDao.replaceActiveUser(newUser)
         
         // Save to Supabase
         if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
@@ -746,24 +740,23 @@ class MailRepository(
     }
 
     suspend fun updateAdminPrivilege(userId: String, isAdmin: Boolean) = withContext(Dispatchers.IO) {
-        userDao.updateAdminPrivilege(userId, isAdmin)
+        val activeUser = userDao.getActiveUser()
+        if (activeUser != null && activeUser.id == userId) {
+            userDao.updateAdminPrivilege(userId, isAdmin)
+        }
         
         val config = getSupabaseConfig()
         if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
             try {
                 val api = SupabaseApi.createService(config.url)
-                val localUser = userDao.getUserById(userId)
-                if (localUser != null) {
-                    val supabaseUser = SupabaseUser.fromEntity(localUser.copy(isAdmin = isAdmin))
-                    api.createUser(
-                        user = supabaseUser,
-                        apiKey = config.anonKey,
-                        authHeader = "Bearer ${config.anonKey}",
-                        prefer = "resolution=merge-duplicates,return=representation",
-                        onConflict = "id"
-                    )
-                    Log.i("MailRepository", "Successfully synchronized admin status to Supabase")
-                }
+                val updates = mapOf("is_admin" to isAdmin)
+                api.updateUserAdmin(
+                    idFilter = "eq.$userId",
+                    updates = updates,
+                    apiKey = config.anonKey,
+                    authHeader = "Bearer ${config.anonKey}"
+                )
+                Log.i("MailRepository", "Successfully synchronized admin status to Supabase")
             } catch (e: Exception) {
                 Log.e("MailRepository", "Failed to sync admin privilege to Supabase", e)
             }
@@ -834,13 +827,8 @@ class MailRepository(
                     }
                     if (remoteUsers.isNotEmpty()) {
                         val remoteUser = remoteUsers.first()
-                        if (remoteUser.id != activeUser.id) {
-                            Log.i("MailRepository", "User ID mismatch. Updating local active user ID to match remote: ${remoteUser.id}")
-                            userDao.clearAllUsers()
-                            userDao.insertUser(activeUser.copy(id = remoteUser.id))
-                            finalUserId = remoteUser.id
-                            updatedInbox = updatedInbox.copy(userId = finalUserId)
-                        }
+                        finalUserId = remoteUser.id
+                        updatedInbox = updatedInbox.copy(userId = finalUserId)
                     } else {
                         Log.i("MailRepository", "User not found on Supabase during inbox creation. Provisioning user first...")
                         val userResponse = api.createUser(
@@ -891,28 +879,8 @@ class MailRepository(
         if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
             try {
                 val api = SupabaseApi.createService(config.url)
-                val activeUser = userDao.getActiveUser()
-                var finalUserId = userId
-                if (activeUser != null) {
-                    val userFilter = "eq.${activeUser.deviceToken}"
-                    val remoteUsers = api.getUser(
-                        deviceToken = userFilter,
-                        apiKey = config.anonKey,
-                        authHeader = "Bearer ${config.anonKey}"
-                    )
-                    if (remoteUsers.isNotEmpty()) {
-                        val remoteUser = remoteUsers.first()
-                        if (remoteUser.id != activeUser.id) {
-                            Log.i("MailRepository", "User ID mismatch on fetch. Updating local active user ID: ${remoteUser.id}")
-                            userDao.clearAllUsers()
-                            userDao.insertUser(activeUser.copy(id = remoteUser.id))
-                            finalUserId = remoteUser.id
-                        }
-                    }
-                }
-
                 val remoteInboxes = api.getInboxes(
-                    userIdFilter = "eq.$finalUserId",
+                    userIdFilter = "eq.$userId",
                     apiKey = config.anonKey,
                     authHeader = "Bearer ${config.anonKey}"
                 )
@@ -1009,7 +977,7 @@ class MailRepository(
                     }
                 }
 
-                allUsersList.forEach { userDao.insertUser(it) }
+                // Do NOT insert global users into userDao since it will corrupt the single active user session.
                 return@withContext allUsersList
             } catch (e: Exception) {
                 Log.e("MailRepository", "Failed to search users on Supabase, falling back to local DB", e)

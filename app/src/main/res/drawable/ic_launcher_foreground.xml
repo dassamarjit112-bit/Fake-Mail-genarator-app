@@ -10,12 +10,12 @@
         android:fillColor="#1F000000"
         android:pathData="M24,37 C24,34.8 25.8,33 28,33 h52 c2.2,0 4,1.8 4,4 v36 c0,2.2 -1.8,4 -4,4 h-52 c-2.2,0 -4,-1.8 -4,-4 Z" />
     
-    <!-- White Envelope Base Body with subtle vertical lighting gradient -->
+    <!-- Blue Envelope Base Body with subtle vertical lighting gradient -->
     <path
         android:pathData="M24,36 C24,33.8 25.8,32 28,32 h52 c2.2,0 4,1.8 4,4 v36 c0,2.2 -1.8,4 -4,4 h-52 c-2.2,0 -4,-1.8 -4,-4 Z">
         <gradient
-            android:startColor="#FFFFFF"
-            android:endColor="#E1F5FE"
+            android:startColor="#2196F3"
+            android:endColor="#0D47A1"
             android:startX="54"
             android:startY="32"
             android:endX="54"
@@ -25,28 +25,36 @@
     
     <!-- Left fold flap -->
     <path
-        android:fillColor="#ECEFF1"
+        android:fillColor="#1565C0"
         android:pathData="M24,36 L54,56.5 L24,72 Z" />
         
     <!-- Right fold flap -->
     <path
-        android:fillColor="#ECEFF1"
+        android:fillColor="#1565C0"
         android:pathData="M84,36 L54,56.5 L84,72 Z" />
         
     <!-- Bottom fold flap (overlapping left/right for 3D realism) -->
     <path
-        android:fillColor="#F5F7F8"
+        android:fillColor="#1976D2"
         android:pathData="M24,72 L54,53 L84,72 Z" />
         
-    <!-- Top Flap (White, cast downwards) -->
+    <!-- Top Flap (Light Blue, cast downwards) -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M24,36 L54,56 C54,56 54,56 54,56 L84,36 Z" />
-        
+        android:pathData="M24,36 L54,56 C54,56 54,56 54,56 L84,36 Z">
+        <gradient
+            android:startColor="#64B5F6"
+            android:endColor="#2196F3"
+            android:startX="54"
+            android:startY="32"
+            android:endX="54"
+            android:endY="56"
+            android:type="linear" />
+    </path>
+    
     <!-- Top Flap outline for high-contrast crisp rendering -->
     <path
-        android:strokeColor="#CFD8DC"
-        android:strokeWidth="1"
+        android:strokeColor="#0D47A1"
+        android:strokeWidth="1.2"
         android:fillColor="#00000000"
         android:pathData="M24,36 L54,56 L84,36" />
 </vector>

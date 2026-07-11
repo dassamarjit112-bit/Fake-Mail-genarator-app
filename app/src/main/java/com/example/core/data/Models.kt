@@ -11,7 +11,7 @@ import com.squareup.moshi.JsonClass
 @JsonClass(generateAdapter = true)
 data class UserEntity(
     @PrimaryKey val id: String,
-    @Json(name = "device_token") val deviceToken: String,
+    @Json(name = "device_token") val deviceToken: String? = "",
     val username: String = "Guest",
     val password: String = "",
     @Json(name = "is_admin") val isAdmin: Boolean = false,
@@ -21,7 +21,7 @@ data class UserEntity(
 @JsonClass(generateAdapter = true)
 data class SupabaseUser(
     val id: String,
-    @Json(name = "device_token") val deviceToken: String,
+    @Json(name = "device_token") val deviceToken: String? = "",
     val username: String,
     @Json(name = "is_admin") val isAdmin: Boolean,
     @Json(name = "created_at") val createdAt: String?
@@ -29,7 +29,7 @@ data class SupabaseUser(
     companion object {
         fun fromEntity(entity: UserEntity) = SupabaseUser(
             id = entity.id,
-            deviceToken = entity.deviceToken,
+            deviceToken = entity.deviceToken ?: "",
             username = entity.username,
             isAdmin = entity.isAdmin,
             createdAt = entity.createdAt

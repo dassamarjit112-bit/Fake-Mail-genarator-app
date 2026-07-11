@@ -42,6 +42,14 @@ interface SupabaseApi {
         @Header("Authorization") authHeader: String
     )
 
+    @PATCH("rest/v1/users")
+    suspend fun updateUserAdmin(
+        @Query("id") idFilter: String, // format: "eq.UUID"
+        @Body updates: Map<String, Boolean>,
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String
+    )
+
     @GET("rest/v1/inboxes")
     suspend fun getInboxes(
         @Query("user_id") userIdFilter: String, // format: "eq.UUID"

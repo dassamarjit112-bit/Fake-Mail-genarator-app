@@ -38,6 +38,12 @@ interface UserDao {
 
     @Query("DELETE FROM users")
     suspend fun clearAllUsers()
+
+    @Transaction
+    suspend fun replaceActiveUser(user: UserEntity) {
+        clearAllUsers()
+        insertUser(user)
+    }
 }
 
 @Dao

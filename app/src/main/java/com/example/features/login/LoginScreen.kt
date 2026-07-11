@@ -117,7 +117,7 @@ fun LoginScreen(
                 },
                 onFailure = { err ->
                     AppSoundPlayer.playDelete()
-                    Toast.makeText(context, "Error: ${err.localizedMessage}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, getFriendlyErrorMessage(err.localizedMessage), Toast.LENGTH_LONG).show()
                 }
             )
         }
@@ -391,7 +391,7 @@ fun LoginScreen(
                                                     },
                                                     onFailure = { err ->
                                                         AppSoundPlayer.playDelete()
-                                                        Toast.makeText(context, err.localizedMessage ?: "Login failed", Toast.LENGTH_LONG).show()
+                                                        Toast.makeText(context, getFriendlyErrorMessage(err.localizedMessage ?: "Login failed"), Toast.LENGTH_LONG).show()
                                                     }
                                                 )
                                             }
@@ -617,7 +617,7 @@ fun LoginScreen(
                                                         },
                                                         onFailure = { err ->
                                                             AppSoundPlayer.playDelete()
-                                                            Toast.makeText(context, "Registration Failed: ${err.localizedMessage}", Toast.LENGTH_LONG).show()
+                                                            Toast.makeText(context, "Registration Failed: " + getFriendlyErrorMessage(err.localizedMessage), Toast.LENGTH_LONG).show()
                                                         }
                                                     )
                                                 }
@@ -691,7 +691,7 @@ fun LoginScreen(
                                                         },
                                                         onFailure = { err ->
                                                             AppSoundPlayer.playDelete()
-                                                            Toast.makeText(context, "Failed to send OTP: ${err.localizedMessage}", Toast.LENGTH_LONG).show()
+                                                            Toast.makeText(context, "Failed to send OTP: " + getFriendlyErrorMessage(err.localizedMessage), Toast.LENGTH_LONG).show()
                                                         }
                                                     )
                                                 }
@@ -789,7 +789,7 @@ fun LoginScreen(
                                                         },
                                                         onFailure = { err ->
                                                             AppSoundPlayer.playDelete()
-                                                            Toast.makeText(context, err.localizedMessage ?: "Failed to reset password", Toast.LENGTH_LONG).show()
+                                                            Toast.makeText(context, getFriendlyErrorMessage(err.localizedMessage ?: "Failed to reset password"), Toast.LENGTH_LONG).show()
                                                         }
                                                     )
                                                 }
@@ -918,6 +918,55 @@ fun LoginScreen(
             }
 
             Spacer(modifier = Modifier.height(40.dp))
+        }
+    }
+}
+
+private fun getFriendlyErrorMessage(rawError: String?): String {
+    if (rawError.isNullOrBlank()) return "An unexpected error occurred. Please try again."
+    val lower = rawError.lowercase()
+    return when {
+        lower.contains("user_already_exists") || lower.contains("user already registered") || lower.contains("already registered") -> {
+            "This email is already registered. Please log in or use another email."
+        }
+        lower.contains("invalid email") || lower.contains("email is invalid") -> {
+            "Please enter a valid email address."
+        }
+        lower.contains("signup_disabled") -> {
+            "New user registration is currently disabled. Please contact the administrator."
+        }
+        lower.contains("password should be") || lower.contains("password is too short") || lower.contains("weak password") -> {
+            "Your password must be at least 6 characters long to keep your account secure."
+        }
+        lower.contains("invalid login credentials") || lower.contains("invalid_credentials") || lower.contains("incorrect password") -> {
+            "The email/username or password you entered is incorrect. Please try again."
+        }
+        lower.contains("otp") && (lower.contains("invalid") || lower.contains("expired")) -> {
+            "The verification code is incorrect or has expired. Please request a new code."
+        }
+        lower.contains("rate limit") || lower.contains("too many requests") -> {
+            "We're receiving too many requests. Please wait a minute and try again."
+        }
+        lower.contains("network") || lower.contains("timeout") || lower.contains("connect") -> {
+            "Network connection issues detected. Please check your internet connection."
+        }
+        else -> {
+            try {
+                if (rawError.startsWith("{") && rawError.endsWith("}")) {
+                    val msgPattern = "\"msg\"\\s*:\\s*\"([^\"]+)\"".toRegex()
+                    val messagePattern = "\"message\"\\s*:\\s*\"([^\"]+)\"".toRegex()
+                    val errorDescPattern = "\"error_description\"\\s*:\\s*\"([^\"]+)\"".toRegex()
+                    val match = msgPattern.find(rawError) 
+                        ?: messagePattern.find(rawError) 
+                        ?: errorDescPattern.find(rawError)
+                    if (match != null) {
+                        return getFriendlyErrorMessage(match.groupValues[1])
+                    }
+                }
+            } catch (e: Exception) {
+                // Ignore parse errors
+            }
+            rawError.replace(Regex("[{}\"\\[\\]]"), "").trim()
         }
     }
 }
