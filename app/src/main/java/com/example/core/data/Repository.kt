@@ -203,6 +203,23 @@ class MailRepository(
             try {
                 val api = SupabaseApi.createService(config.url)
 
+                // Try to find if user already exists in the public users table first
+                var existingUserInPublicTable: UserEntity? = null
+                try {
+                    val searchResult = api.getUser(
+                        deviceToken = "eq.$cleanEmail",
+                        apiKey = config.anonKey,
+                        authHeader = "Bearer ${config.anonKey}"
+                    )
+                    if (searchResult.isNotEmpty()) {
+                        existingUserInPublicTable = searchResult.first()
+                        remoteUserId = existingUserInPublicTable.id
+                        Log.i("MailRepository", "Found existing user in public users table with ID: $remoteUserId")
+                    }
+                } catch (e: Exception) {
+                    Log.w("MailRepository", "Could not check existing public users table", e)
+                }
+
                 // 1. First, attempt standard password registration in Supabase Auth
                 val signUpReq = com.example.core.network.SupabasePasswordAuthRequest(
                     email = cleanEmail,
@@ -218,7 +235,24 @@ class MailRepository(
                     Log.i("MailRepository", "signUpWithPassword successful! User ID: $remoteUserId")
                 } else {
                     val errorBody = signUpRes.errorBody()?.string() ?: ""
-                    Log.w("MailRepository", "signUpWithPassword returned non-success (user may already exist): ${signUpRes.code()} $errorBody")
+                    Log.w("MailRepository", "signUpWithPassword returned non-success: ${signUpRes.code()} $errorBody")
+                    
+                    // Since sign up was not successful (e.g., user already exists in Auth),
+                    // attempt to log in to get their real user ID and accessToken.
+                    val loginRes = api.loginWithPassword(
+                        grantType = "password",
+                        request = signUpReq,
+                        apiKey = config.anonKey
+                    )
+                    if (loginRes.isSuccessful) {
+                        val authBody = loginRes.body()
+                        remoteUserId = authBody?.user?.id ?: remoteUserId
+                        accessToken = authBody?.accessToken
+                        Log.i("MailRepository", "loginWithPassword successful during registration fallback! User ID: $remoteUserId")
+                    } else {
+                        val loginError = loginRes.errorBody()?.string() ?: ""
+                        Log.w("MailRepository", "loginWithPassword also failed: ${loginRes.code()} $loginError")
+                    }
                 }
 
                 // 2. If an OTP code is provided, verify it to confirm the signup
@@ -298,12 +332,18 @@ class MailRepository(
         if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
             try {
                 val api = SupabaseApi.createService(config.url)
-                api.createUser(
+                val response = api.createUser(
                     user = newUser,
                     apiKey = config.anonKey,
                     authHeader = "Bearer ${config.anonKey}",
                     prefer = "resolution=merge-duplicates,return=representation"
                 )
+                if (response.isSuccessful) {
+                    Log.i("MailRepository", "Successfully inserted user into Supabase public users table")
+                } else {
+                    val errorBody = response.errorBody()?.string() ?: ""
+                    Log.e("MailRepository", "Failed to insert user into public table: ${response.code()} $errorBody")
+                }
             } catch (e: Exception) {
                 Log.e("MailRepository", "Failed to insert user into public table on Supabase", e)
             }
@@ -775,13 +815,31 @@ class MailRepository(
         if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
             try {
                 val api = SupabaseApi.createService(config.url)
-                val users = if (query.isBlank()) {
-                    api.getAllUsers(config.anonKey, "Bearer ${config.anonKey}")
-                } else {
-                    api.searchUsers("ilike.%$query%", config.anonKey, "Bearer ${config.anonKey}")
+                val allUsersList = mutableListOf<UserEntity>()
+                var offset = 0
+                val pageSize = 1000
+                var hasMore = true
+
+                while (hasMore) {
+                    val range = "$offset-${offset + pageSize - 1}"
+                    val page = if (query.isBlank()) {
+                        api.getAllUsers(config.anonKey, "Bearer ${config.anonKey}", range)
+                    } else {
+                        api.searchUsers("ilike.%$query%", config.anonKey, "Bearer ${config.anonKey}", range)
+                    }
+                    if (page.isEmpty()) {
+                        hasMore = false
+                    } else {
+                        allUsersList.addAll(page)
+                        offset += page.size
+                        if (page.size < pageSize) {
+                            hasMore = false
+                        }
+                    }
                 }
-                users.forEach { userDao.insertUser(it) }
-                return@withContext users
+
+                allUsersList.forEach { userDao.insertUser(it) }
+                return@withContext allUsersList
             } catch (e: Exception) {
                 Log.e("MailRepository", "Failed to search users on Supabase, falling back to local DB", e)
             }
@@ -912,9 +970,27 @@ class MailRepository(
         if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
             try {
                 val api = SupabaseApi.createService(config.url)
-                val inboxes = api.getAllInboxes(config.anonKey, "Bearer ${config.anonKey}")
-                inboxDao.insertInboxes(inboxes)
-                return@withContext inboxes
+                val allInboxes = mutableListOf<InboxEntity>()
+                var offset = 0
+                val pageSize = 1000
+                var hasMore = true
+
+                while (hasMore) {
+                    val range = "$offset-${offset + pageSize - 1}"
+                    val page = api.getAllInboxes(config.anonKey, "Bearer ${config.anonKey}", range)
+                    if (page.isEmpty()) {
+                        hasMore = false
+                    } else {
+                        allInboxes.addAll(page)
+                        offset += page.size
+                        if (page.size < pageSize) {
+                            hasMore = false
+                        }
+                    }
+                }
+
+                inboxDao.insertInboxes(allInboxes)
+                return@withContext allInboxes
             } catch (e: Exception) {
                 Log.e("MailRepository", "Failed to fetch all global inboxes from Supabase", e)
             }
@@ -927,9 +1003,27 @@ class MailRepository(
         if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
             try {
                 val api = SupabaseApi.createService(config.url)
-                val messages = api.getAllMessages(config.anonKey, "Bearer ${config.anonKey}")
-                messageDao.insertMessages(messages)
-                return@withContext messages
+                val allMessages = mutableListOf<MessageEntity>()
+                var offset = 0
+                val pageSize = 1000
+                var hasMore = true
+
+                while (hasMore) {
+                    val range = "$offset-${offset + pageSize - 1}"
+                    val page = api.getAllMessages(config.anonKey, "Bearer ${config.anonKey}", range)
+                    if (page.isEmpty()) {
+                        hasMore = false
+                    } else {
+                        allMessages.addAll(page)
+                        offset += page.size
+                        if (page.size < pageSize) {
+                            hasMore = false
+                        }
+                    }
+                }
+
+                messageDao.insertMessages(allMessages)
+                return@withContext allMessages
             } catch (e: Exception) {
                 Log.e("MailRepository", "Failed to fetch all global messages from Supabase", e)
             }

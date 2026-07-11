@@ -66,20 +66,23 @@ interface SupabaseApi {
     @GET("rest/v1/users")
     suspend fun getAllUsers(
         @Header("apikey") apiKey: String,
-        @Header("Authorization") authHeader: String
+        @Header("Authorization") authHeader: String,
+        @Header("Range") rangeHeader: String? = null
     ): List<UserEntity>
 
     @GET("rest/v1/users")
     suspend fun searchUsers(
         @Query("username") usernameQuery: String, // format: "ilike.%searchTerm%" or "eq.username"
         @Header("apikey") apiKey: String,
-        @Header("Authorization") authHeader: String
+        @Header("Authorization") authHeader: String,
+        @Header("Range") rangeHeader: String? = null
     ): List<UserEntity>
 
     @GET("rest/v1/inboxes")
     suspend fun getAllInboxes(
         @Header("apikey") apiKey: String,
-        @Header("Authorization") authHeader: String
+        @Header("Authorization") authHeader: String,
+        @Header("Range") rangeHeader: String? = null
     ): List<InboxEntity>
 
     @DELETE("rest/v1/inboxes")
@@ -99,7 +102,8 @@ interface SupabaseApi {
     @GET("rest/v1/messages")
     suspend fun getAllMessages(
         @Header("apikey") apiKey: String,
-        @Header("Authorization") authHeader: String
+        @Header("Authorization") authHeader: String,
+        @Header("Range") rangeHeader: String? = null
     ): List<MessageEntity>
 
     @DELETE("rest/v1/messages")

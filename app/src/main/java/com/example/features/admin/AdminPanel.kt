@@ -293,6 +293,7 @@ fun AdminPanel(
                     )
                     2 -> AdminEmailsTab(
                         inboxes = globalInboxes,
+                        users = globalUsers,
                         searchQuery = emailSearchQuery,
                         onSearchQueryChange = { emailSearchQuery = it },
                         onTransferClick = { inbox ->
@@ -311,6 +312,7 @@ fun AdminPanel(
                     3 -> AdminMessagesTab(
                         messages = globalMessages,
                         inboxes = globalInboxes,
+                        users = globalUsers,
                         searchQuery = messageSearchQuery,
                         onSearchQueryChange = { messageSearchQuery = it },
                         onTransferClick = { message ->
@@ -654,16 +656,19 @@ fun AdminTransferTab(
 @Composable
 fun AdminEmailsTab(
     inboxes: List<InboxEntity>,
+    users: List<UserEntity>,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     onTransferClick: (InboxEntity) -> Unit,
     onDeleteClick: (String) -> Unit
 ) {
-    val filteredInboxes = remember(inboxes, searchQuery) {
+    val filteredInboxes = remember(inboxes, users, searchQuery) {
         if (searchQuery.isBlank()) inboxes
-        else inboxes.filter {
-            it.emailAddress.contains(searchQuery, ignoreCase = true) ||
-                    it.userId.contains(searchQuery, ignoreCase = true)
+        else inboxes.filter { inbox ->
+            val ownerEmail = users.find { it.id == inbox.userId }?.deviceToken ?: ""
+            inbox.emailAddress.contains(searchQuery, ignoreCase = true) ||
+                    inbox.userId.contains(searchQuery, ignoreCase = true) ||
+                    ownerEmail.contains(searchQuery, ignoreCase = true)
         }
     }
 
@@ -677,7 +682,7 @@ fun AdminEmailsTab(
                 value = searchQuery,
                 onValueChange = onSearchQueryChange,
                 label = { Text("Search Temporary Mailboxes") },
-                placeholder = { Text("Enter email address or owner UID...") },
+                placeholder = { Text("Enter email address or owner email/UID...") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search Icon") },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
@@ -719,6 +724,8 @@ fun AdminEmailsTab(
         }
 
         items(filteredInboxes, key = { it.id }) { inbox ->
+            val ownerEmail = users.find { it.id == inbox.userId }?.deviceToken ?: "Unknown User (${inbox.userId})"
+
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -742,7 +749,7 @@ fun AdminEmailsTab(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Owner UID: ${inbox.userId}",
+                            text = "Owner Email: $ownerEmail",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -783,18 +790,22 @@ fun AdminEmailsTab(
 fun AdminMessagesTab(
     messages: List<MessageEntity>,
     inboxes: List<InboxEntity>,
+    users: List<UserEntity>,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     onTransferClick: (MessageEntity) -> Unit,
     onDeleteClick: (String) -> Unit
 ) {
-    val filteredMessages = remember(messages, searchQuery) {
+    val filteredMessages = remember(messages, inboxes, users, searchQuery) {
         if (searchQuery.isBlank()) messages
-        else messages.filter {
-            (it.sender ?: "").contains(searchQuery, ignoreCase = true) ||
-                    (it.subject ?: "").contains(searchQuery, ignoreCase = true) ||
-                    (it.htmlContent ?: "").contains(searchQuery, ignoreCase = true) ||
-                    it.inboxId.contains(searchQuery, ignoreCase = true)
+        else messages.filter { msg ->
+            val assocInbox = inboxes.find { it.id == msg.inboxId }
+            val ownerEmail = assocInbox?.let { ib -> users.find { it.id == ib.userId }?.deviceToken } ?: ""
+            (msg.sender ?: "").contains(searchQuery, ignoreCase = true) ||
+                    (msg.subject ?: "").contains(searchQuery, ignoreCase = true) ||
+                    (msg.htmlContent ?: "").contains(searchQuery, ignoreCase = true) ||
+                    msg.inboxId.contains(searchQuery, ignoreCase = true) ||
+                    ownerEmail.contains(searchQuery, ignoreCase = true)
         }
     }
 
@@ -808,7 +819,7 @@ fun AdminMessagesTab(
                 value = searchQuery,
                 onValueChange = onSearchQueryChange,
                 label = { Text("Search Messages") },
-                placeholder = { Text("Enter sender, subject, body or inbox ID...") },
+                placeholder = { Text("Enter sender, subject, body or owner email...") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search Icon") },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
@@ -850,7 +861,9 @@ fun AdminMessagesTab(
         }
 
         items(filteredMessages, key = { it.id }) { message ->
-            val recipientEmail = inboxes.find { it.id == message.inboxId }?.emailAddress ?: "Inbox: ${message.inboxId}"
+            val associatedInbox = inboxes.find { it.id == message.inboxId }
+            val recipientEmail = associatedInbox?.emailAddress ?: "Inbox: ${message.inboxId}"
+            val ownerEmail = associatedInbox?.let { ib -> users.find { it.id == ib.userId }?.deviceToken } ?: "Unknown User"
             
             Card(
                 modifier = Modifier
@@ -871,6 +884,14 @@ fun AdminMessagesTab(
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Owner Email: $ownerEmail",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.secondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

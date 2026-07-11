@@ -48,6 +48,9 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.scale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -347,17 +350,13 @@ fun MessagesScreen(
                     }
                 }
             } else if (isRefreshing) {
-                // Screen state: Loading Shimmer Skeleton
-                LazyColumn(
+                // Screen state: Beautiful animated letter email coming-out loading view
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .weight(1f),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .weight(1f)
                 ) {
-                    items(4) { index ->
-                        ShimmerMessageItem(index = index)
-                    }
+                    LetterComingFromLoadingView()
                 }
             } else if (messages.isEmpty()) {
                 // Screen state 2: Inbox selected, but no emails received yet
@@ -842,6 +841,235 @@ fun AnimatedMessageItem(
         MessageItem(message = message, onClick = onClick)
     }
 }
+
+@Composable
+fun LetterComingFromLoadingView() {
+    val infiniteTransition = rememberInfiniteTransition(label = "letter_loading")
+    
+    // Smooth floating envelope bobbing animation
+    val envelopeY by infiniteTransition.animateFloat(
+        initialValue = -12f,
+        targetValue = 12f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = EaseInOutSine),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "envelopeY"
+    )
+
+    // Soft expansion/contraction of envelope
+    val envelopeScale by infiniteTransition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.04f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = EaseInOutSine),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "envelopeScale"
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Top
+    ) {
+        // The Letter Email (Envelope) Card Container
+        Box(
+            modifier = Modifier
+                .padding(top = 16.dp, bottom = 24.dp)
+                .height(110.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            // Shadow behind/under envelope
+            Box(
+                modifier = Modifier
+                    .offset(y = 36.dp)
+                    .width(70.dp)
+                    .height(6.dp)
+                    .background(
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                        shape = RoundedCornerShape(50)
+                    )
+            )
+
+            // Stylized Envelope
+            Card(
+                modifier = Modifier
+                    .offset(y = envelopeY.dp)
+                    .scale(envelopeScale)
+                    .size(96.dp, 72.dp)
+                    .border(
+                        width = 1.5.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                        shape = RoundedCornerShape(16.dp)
+                    ),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer
+                ),
+                elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+            ) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Email,
+                        contentDescription = "Incoming Mail",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(44.dp)
+                    )
+                    
+                    // Tiny red notification dot
+                    Box(
+                        modifier = Modifier
+                            .padding(8.dp)
+                            .size(10.dp)
+                            .background(MaterialTheme.colorScheme.error, RoundedCornerShape(50))
+                            .align(Alignment.TopEnd)
+                    )
+                }
+            }
+        }
+
+        // Emerging Loading Bars / Skeleton items sliding downwards
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "Fetching your letters...",
+                style = MaterialTheme.typography.bodyMedium,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+
+            repeat(3) { index ->
+                EmergingShimmerItem(index = index)
+            }
+        }
+    }
+}
+
+@Composable
+fun EmergingShimmerItem(index: Int) {
+    val infiniteTransition = rememberInfiniteTransition(label = "emerging_$index")
+    
+    // Each item animates coming out from the letter (starts closer to the letter, scales up and slides down)
+    val animatedOffset = remember { Animatable(-80f) }
+    val animatedAlpha = remember { Animatable(0f) }
+    val animatedScale = remember { Animatable(0.75f) }
+
+    LaunchedEffect(Unit) {
+        // Stagger the animation of each emerging item
+        delay(index * 220L)
+        launch {
+            animatedOffset.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioLowBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+        launch {
+            animatedAlpha.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 500, easing = LinearOutSlowInEasing)
+            )
+        }
+        launch {
+            animatedScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioLowBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+    }
+
+    // Shimmering light pulse
+    val shimmerAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.3f,
+        targetValue = 0.75f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = EaseInOutSine),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "shimmer"
+    )
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                translationY = animatedOffset.value
+                alpha = animatedAlpha.value
+                scaleX = animatedScale.value
+                scaleY = animatedScale.value
+            }
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.12f),
+                shape = RoundedCornerShape(20.dp)
+            ),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+        ),
+        shape = RoundedCornerShape(20.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Sender skeleton loading bar
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.35f)
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = shimmerAlpha))
+                )
+                // Subject skeleton loading bar
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.7f)
+                        .height(11.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = shimmerAlpha * 0.7f))
+                )
+                // Content snippet skeleton loading bar
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.5f)
+                        .height(9.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = shimmerAlpha * 0.4f))
+                )
+            }
+            
+            // Interactive look chevron/mail symbol
+            Icon(
+                imageVector = Icons.Default.Email,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary.copy(alpha = shimmerAlpha * 0.4f),
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
 
 @Composable
 fun ShimmerMessageItem(index: Int) {
