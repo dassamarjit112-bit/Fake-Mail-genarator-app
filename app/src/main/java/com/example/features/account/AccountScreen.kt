@@ -25,6 +25,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.foundation.lazy.LazyColumn
 import com.example.features.MainViewModel
 import com.example.features.admin.AdminPanel
 
@@ -42,6 +43,11 @@ fun AccountScreen(
     var supabaseEnabled by remember { mutableStateOf(false) }
 
     var showAdminPanel by remember { mutableStateOf(false) }
+
+    var showSupportDialog by remember { mutableStateOf(false) }
+    var supportMessageText by remember { mutableStateOf("") }
+    var isSendingSupport by remember { mutableStateOf(false) }
+    val supportMsgs by viewModel.supportMessages.collectAsState()
 
     // Synchronize inputs with state once loaded
     LaunchedEffect(activeUser) {
@@ -363,6 +369,318 @@ fun AccountScreen(
                 }
             }
 
+            // Support & Help Desk Card
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.15f),
+                        RoundedCornerShape(28.dp)
+                    )
+                    .clickable {
+                        viewModel.refreshSupportMessages()
+                        showSupportDialog = true
+                    },
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LiveHelp,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "Support & Help Desk",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Send messages and get help from Admins",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (showSupportDialog) {
+                Dialog(
+                    onDismissRequest = { showSupportDialog = false },
+                    properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(16.dp)
+                            .clip(RoundedCornerShape(28.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f), RoundedCornerShape(28.dp)),
+                        color = MaterialTheme.colorScheme.background,
+                        tonalElevation = 6.dp
+                    ) {
+                        Scaffold(
+                            topBar = {
+                                CenterAlignedTopAppBar(
+                                    title = {
+                                        Text(
+                                            text = "Help & Support",
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Monospace,
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                    },
+                                    navigationIcon = {
+                                        IconButton(onClick = { showSupportDialog = false }) {
+                                            Icon(Icons.Default.Close, contentDescription = "Close")
+                                        }
+                                    },
+                                    actions = {
+                                        IconButton(onClick = { viewModel.refreshSupportMessages() }) {
+                                            Icon(Icons.Default.Refresh, contentDescription = "Refresh")
+                                        }
+                                    },
+                                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                                        containerColor = MaterialTheme.colorScheme.surface
+                                    )
+                                )
+                            }
+                        ) { padding ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(padding)
+                                    .padding(16.dp)
+                            ) {
+                                // Support Messages list
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                ) {
+                                    if (supportMsgs.isEmpty()) {
+                                        Column(
+                                            modifier = Modifier.fillMaxSize(),
+                                            verticalArrangement = Arrangement.Center,
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.LiveHelp,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(72.dp),
+                                                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                                            )
+                                            Spacer(modifier = Modifier.height(16.dp))
+                                            Text(
+                                                text = "No Support Messages Yet",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Text(
+                                                text = "Send a message below and an administrator will reply to you shortly.",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                                modifier = Modifier.padding(horizontal = 24.dp)
+                                            )
+                                        }
+                                    } else {
+                                        androidx.compose.foundation.lazy.LazyColumn(
+                                            modifier = Modifier.fillMaxSize(),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                                            reverseLayout = true
+                                        ) {
+                                            val sortedMsgs = supportMsgs.sortedBy { it.createdAt }
+                                            items(sortedMsgs.size) { index ->
+                                                val msg = sortedMsgs[index]
+                                                Column(
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    // User message bubble (Right side)
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(start = 40.dp),
+                                                        contentAlignment = Alignment.CenterEnd
+                                                    ) {
+                                                        Card(
+                                                            colors = CardDefaults.cardColors(
+                                                                containerColor = MaterialTheme.colorScheme.primaryContainer
+                                                            ),
+                                                            shape = RoundedCornerShape(16.dp, 16.dp, 0.dp, 16.dp)
+                                                        ) {
+                                                            Column(modifier = Modifier.padding(12.dp)) {
+                                                                Text(
+                                                                    text = msg.messageText,
+                                                                    style = MaterialTheme.typography.bodyMedium,
+                                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                                )
+                                                                Spacer(modifier = Modifier.height(4.dp))
+                                                                Text(
+                                                                    text = msg.createdAt?.take(16)?.replace("T", " ") ?: "Just now",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
+                                                                    modifier = Modifier.align(Alignment.End)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+
+                                                    // Admin Reply bubble (Left side) if exists
+                                                    if (msg.isReplied && !msg.replyText.isNullOrBlank()) {
+                                                        Spacer(modifier = Modifier.height(8.dp))
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(end = 40.dp),
+                                                            contentAlignment = Alignment.CenterStart
+                                                        ) {
+                                                            Card(
+                                                                colors = CardDefaults.cardColors(
+                                                                    containerColor = MaterialTheme.colorScheme.secondaryContainer
+                                                                ),
+                                                                shape = RoundedCornerShape(16.dp, 16.dp, 16.dp, 0.dp),
+                                                                modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.2f), RoundedCornerShape(16.dp, 16.dp, 16.dp, 0.dp))
+                                                            ) {
+                                                                Column(modifier = Modifier.padding(12.dp)) {
+                                                                    Row(
+                                                                        verticalAlignment = Alignment.CenterVertically,
+                                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                                    ) {
+                                                                        Icon(
+                                                                            imageVector = Icons.Default.SupportAgent,
+                                                                            contentDescription = null,
+                                                                            tint = MaterialTheme.colorScheme.secondary,
+                                                                            modifier = Modifier.size(16.dp)
+                                                                        )
+                                                                        Text(
+                                                                            text = "Admin Support Response",
+                                                                            style = MaterialTheme.typography.labelSmall,
+                                                                            fontWeight = FontWeight.Bold,
+                                                                            color = MaterialTheme.colorScheme.secondary
+                                                                        )
+                                                                    }
+                                                                    Spacer(modifier = Modifier.height(6.dp))
+                                                                    Text(
+                                                                        text = msg.replyText,
+                                                                        style = MaterialTheme.typography.bodyMedium,
+                                                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                                                    )
+                                                                    Spacer(modifier = Modifier.height(4.dp))
+                                                                    Text(
+                                                                        text = msg.repliedAt?.take(16)?.replace("T", " ") ?: "",
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f),
+                                                                        modifier = Modifier.align(Alignment.Start)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(8.dp))
+
+                                // Message composer
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = supportMessageText,
+                                        onValueChange = { supportMessageText = it },
+                                        placeholder = { Text("How can we help you?") },
+                                        maxLines = 3,
+                                        shape = RoundedCornerShape(24.dp),
+                                        modifier = Modifier.weight(1f),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                            unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                                        )
+                                    )
+
+                                    IconButton(
+                                        onClick = {
+                                            val text = supportMessageText.trim()
+                                            if (text.isNotEmpty()) {
+                                                isSendingSupport = true
+                                                viewModel.sendSupportMessage(text) { success ->
+                                                    isSendingSupport = false
+                                                    if (success) {
+                                                        supportMessageText = ""
+                                                        viewModel.refreshSupportMessages()
+                                                        Toast.makeText(context, "Support message sent!", Toast.LENGTH_SHORT).show()
+                                                    } else {
+                                                        Toast.makeText(context, "Failed to send message. Stored locally.", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        enabled = supportMessageText.trim().isNotEmpty() && !isSendingSupport,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .background(
+                                                if (supportMessageText.trim().isNotEmpty() && !isSendingSupport) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.surfaceVariant,
+                                                CircleShape
+                                            )
+                                    ) {
+                                        if (isSendingSupport) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(20.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.onPrimary
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Default.Send,
+                                                contentDescription = "Send",
+                                                tint = if (supportMessageText.trim().isNotEmpty()) MaterialTheme.colorScheme.onPrimary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
 
             Spacer(modifier = Modifier.weight(1f))

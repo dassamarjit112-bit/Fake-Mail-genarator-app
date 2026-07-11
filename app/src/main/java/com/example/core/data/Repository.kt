@@ -18,6 +18,7 @@ class MailRepository(
     private val userDao = database.userDao()
     private val inboxDao = database.inboxDao()
     private val messageDao = database.messageDao()
+    private val supportMessageDao = database.supportMessageDao()
 
     // --- Helper functions for error reporting ---
     private suspend fun handleSupabaseError(code: Int, rawError: String) {
@@ -1210,6 +1211,135 @@ class MailRepository(
             }
         }
         messageDao.deleteMessage(messageId)
+        return@withContext success
+    }
+
+    // --- Support Messages logic ---
+
+    fun getSupportMessagesForUser(userId: String): Flow<List<SupportMessageEntity>> =
+        supportMessageDao.getSupportMessagesForUserFlow(userId)
+
+    fun getAllSupportMessages(): Flow<List<SupportMessageEntity>> =
+        supportMessageDao.getAllSupportMessagesFlow()
+
+    suspend fun fetchSupportMessages(userId: String) = withContext(Dispatchers.IO) {
+        val config = getSupabaseConfig()
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                val remoteMessages = api.getSupportMessages(
+                    userIdFilter = "eq.$userId",
+                    apiKey = config.anonKey,
+                    authHeader = "Bearer ${config.anonKey}"
+                )
+                if (remoteMessages.isNotEmpty()) {
+                    supportMessageDao.insertSupportMessages(remoteMessages)
+                }
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Failed to sync support messages with Supabase", e)
+            }
+        }
+    }
+
+    suspend fun fetchAllSupportMessages() = withContext(Dispatchers.IO) {
+        val config = getSupabaseConfig()
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                val remoteMessages = api.getAllSupportMessages(
+                    apiKey = config.anonKey,
+                    authHeader = "Bearer ${config.anonKey}"
+                )
+                if (remoteMessages.isNotEmpty()) {
+                    supportMessageDao.insertSupportMessages(remoteMessages)
+                }
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Failed to sync all support messages with Supabase", e)
+            }
+        }
+    }
+
+    suspend fun sendSupportMessage(userId: String, senderUsername: String, messageText: String): Boolean = withContext(Dispatchers.IO) {
+        val messageId = UUID.randomUUID().toString()
+        val simpleDateFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val isoTimestamp = simpleDateFormat.format(Date())
+        val newMessage = SupportMessageEntity(
+            id = messageId,
+            userId = userId,
+            senderUsername = senderUsername,
+            messageText = messageText,
+            replyText = null,
+            createdAt = isoTimestamp,
+            repliedAt = null,
+            isReplied = false
+        )
+
+        val config = getSupabaseConfig()
+        var success = true
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                val response = api.createSupportMessage(
+                    message = newMessage,
+                    apiKey = config.anonKey,
+                    authHeader = "Bearer ${config.anonKey}"
+                )
+                if (response.isSuccessful) {
+                    val savedMessage = response.body()?.firstOrNull() ?: newMessage
+                    supportMessageDao.insertSupportMessage(savedMessage)
+                } else {
+                    val errorMsg = response.errorBody()?.string() ?: ""
+                    Log.e("MailRepository", "Failed to send support message to Supabase: ${response.code()} $errorMsg")
+                    success = false
+                }
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Failed to send support message to Supabase", e)
+                success = false
+            }
+        }
+
+        if (!success) {
+            // Local fallback
+            supportMessageDao.insertSupportMessage(newMessage)
+        }
+        return@withContext success
+    }
+
+    suspend fun replySupportMessage(messageId: String, replyText: String): Boolean = withContext(Dispatchers.IO) {
+        val simpleDateFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val isoTimestamp = simpleDateFormat.format(Date())
+        val updates = SupportReplyRequest(
+            replyText = replyText,
+            repliedAt = isoTimestamp,
+            isReplied = true
+        )
+
+        val config = getSupabaseConfig()
+        var success = true
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = SupabaseApi.createService(config.url)
+                val response = api.replyToSupportMessage(
+                    idFilter = "eq.$messageId",
+                    updates = updates,
+                    apiKey = config.anonKey,
+                    authHeader = "Bearer ${config.anonKey}"
+                )
+                success = response.isSuccessful
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Failed to reply support message on Supabase", e)
+                success = false
+            }
+        }
+
+        // Fetch support messages to refresh local DB or update locally if successful
+        if (success) {
+            fetchAllSupportMessages()
+        }
         return@withContext success
     }
 }

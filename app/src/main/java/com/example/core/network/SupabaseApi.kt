@@ -4,6 +4,8 @@ import com.example.core.data.UserEntity
 import com.example.core.data.SupabaseUser
 import com.example.core.data.InboxEntity
 import com.example.core.data.MessageEntity
+import com.example.core.data.SupportMessageEntity
+import com.example.core.data.SupportReplyRequest
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
@@ -150,6 +152,37 @@ interface SupabaseApi {
     @POST("rest/v1/rpc/transfer_mailbox_ownership")
     suspend fun transferMailboxOwnershipRpc(
         @Body payload: Map<String, String>,
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String
+    ): retrofit2.Response<Unit>
+
+    @GET("rest/v1/support_messages")
+    suspend fun getSupportMessages(
+        @Query("user_id") userIdFilter: String?,
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String,
+        @Query("order") order: String = "created_at.desc"
+    ): List<SupportMessageEntity>
+
+    @GET("rest/v1/support_messages")
+    suspend fun getAllSupportMessages(
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String,
+        @Query("order") order: String = "created_at.desc"
+    ): List<SupportMessageEntity>
+
+    @POST("rest/v1/support_messages")
+    suspend fun createSupportMessage(
+        @Body message: SupportMessageEntity,
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String,
+        @Header("Prefer") prefer: String = "return=representation"
+    ): retrofit2.Response<List<SupportMessageEntity>>
+
+    @PATCH("rest/v1/support_messages")
+    suspend fun replyToSupportMessage(
+        @Query("id") idFilter: String, // format: "eq.UUID"
+        @Body updates: SupportReplyRequest,
         @Header("apikey") apiKey: String,
         @Header("Authorization") authHeader: String
     ): retrofit2.Response<Unit>

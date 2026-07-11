@@ -57,6 +57,26 @@ data class MessageEntity(
     @Json(name = "created_at") val createdAt: String? = null
 )
 
+@Entity(tableName = "support_messages")
+@JsonClass(generateAdapter = true)
+data class SupportMessageEntity(
+    @PrimaryKey val id: String,
+    @Json(name = "user_id") val userId: String,
+    @Json(name = "sender_username") val senderUsername: String,
+    @Json(name = "message_text") val messageText: String,
+    @Json(name = "reply_text") val replyText: String? = null,
+    @Json(name = "created_at") val createdAt: String? = null,
+    @Json(name = "replied_at") val repliedAt: String? = null,
+    @Json(name = "is_replied") val isReplied: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class SupportReplyRequest(
+    @Json(name = "reply_text") val replyText: String,
+    @Json(name = "replied_at") val repliedAt: String,
+    @Json(name = "is_replied") val isReplied: Boolean = true
+)
+
 // --- Helper class for updating credentials ---
 data class SupabaseConfig(
     val url: String = "",

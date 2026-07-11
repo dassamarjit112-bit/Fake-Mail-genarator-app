@@ -63,6 +63,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val allMessagesList: StateFlow<List<MessageEntity>> = repository.getAllMessagesFlow()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    // Support messages state for active user
+    val supportMessages: StateFlow<List<SupportMessageEntity>> = activeUser
+        .flatMapLatest { user ->
+            if (user != null) {
+                repository.getSupportMessagesForUser(user.id)
+            } else {
+                flowOf(emptyList())
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Support messages state for Admin Panel
+    val allSupportMessagesForAdmin: StateFlow<List<SupportMessageEntity>> = repository.getAllSupportMessages()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     // Supabase Connection Settings
     private val _supabaseConfig = MutableStateFlow(repository.getSupabaseConfig())
     val supabaseConfig: StateFlow<SupabaseConfig> = _supabaseConfig.asStateFlow()
@@ -150,6 +165,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             activeUser.collectLatest { user ->
                 if (user != null && _isOnline.value) {
                     repository.fetchInboxes(user.id)
+                    if (user.isAdmin) {
+                        repository.fetchAllSupportMessages()
+                    } else {
+                        repository.fetchSupportMessages(user.id)
+                    }
                 }
             }
         }
@@ -439,6 +459,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _globalMessages.value = _globalMessages.value.filter { it.id != messageId }
             }
             onResult(success)
+        }
+    }
+
+    // --- Support Messages Operations ---
+
+    fun refreshSupportMessages() {
+        val user = activeUser.value ?: return
+        viewModelScope.launch {
+            if (_isOnline.value) {
+                repository.fetchSupportMessages(user.id)
+            }
+        }
+    }
+
+    fun refreshAllSupportMessagesForAdmin() {
+        val user = activeUser.value
+        if (user == null || !user.isAdmin) return
+        viewModelScope.launch {
+            if (_isOnline.value) {
+                repository.fetchAllSupportMessages()
+            }
+        }
+    }
+
+    fun sendSupportMessage(messageText: String, onComplete: (Boolean) -> Unit) {
+        val user = activeUser.value ?: return
+        viewModelScope.launch {
+            val success = repository.sendSupportMessage(user.id, user.username, messageText)
+            onComplete(success)
+        }
+    }
+
+    fun replySupportMessage(messageId: String, replyText: String, onComplete: (Boolean) -> Unit) {
+        val user = activeUser.value
+        if (user == null || !user.isAdmin) return
+        viewModelScope.launch {
+            val success = repository.replySupportMessage(messageId, replyText)
+            onComplete(success)
         }
     }
 

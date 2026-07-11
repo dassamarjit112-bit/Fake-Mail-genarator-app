@@ -103,15 +103,34 @@ interface MessageDao {
     suspend fun clearAllMessages()
 }
 
+@Dao
+interface SupportMessageDao {
+    @Query("SELECT * FROM support_messages ORDER BY createdAt DESC")
+    fun getAllSupportMessagesFlow(): Flow<List<SupportMessageEntity>>
+
+    @Query("SELECT * FROM support_messages WHERE userId = :userId ORDER BY createdAt DESC")
+    fun getSupportMessagesForUserFlow(userId: String): Flow<List<SupportMessageEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSupportMessages(messages: List<SupportMessageEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSupportMessage(message: SupportMessageEntity)
+
+    @Query("DELETE FROM support_messages")
+    suspend fun clearAllSupportMessages()
+}
+
 @Database(
-    entities = [UserEntity::class, InboxEntity::class, MessageEntity::class],
-    version = 2,
+    entities = [UserEntity::class, InboxEntity::class, MessageEntity::class, SupportMessageEntity::class],
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun userDao(): UserDao
     abstract fun inboxDao(): InboxDao
     abstract fun messageDao(): MessageDao
+    abstract fun supportMessageDao(): SupportMessageDao
 
     companion object {
         @Volatile
