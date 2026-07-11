@@ -266,11 +266,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resetPassword(
         email: String,
+        otpCode: String,
         newPassword: String,
         onResult: (Result<Boolean>) -> Unit
     ) {
         viewModelScope.launch {
-            val result = repository.resetPassword(email, newPassword)
+            val result = repository.resetPassword(email, otpCode, newPassword)
             onResult(result)
         }
     }

@@ -775,34 +775,21 @@ fun LoginScreen(
                                                     return@Button
                                                 }
                                                 isWorking = true
-                                                // Step 1: Verify OTP first
-                                                viewModel.verifyOtpForReset(forgotEmail, forgotOtpCode) { otpResult ->
-                                                    otpResult.fold(
+                                                viewModel.resetPassword(forgotEmail, forgotOtpCode, forgotNewPassword) { resetResult ->
+                                                    isWorking = false
+                                                    resetResult.fold(
                                                         onSuccess = {
-                                                            // Step 2: Reset Password
-                                                            viewModel.resetPassword(forgotEmail, forgotNewPassword) { resetResult ->
-                                                                isWorking = false
-                                                                resetResult.fold(
-                                                                    onSuccess = {
-                                                                        AppSoundPlayer.playSuccess()
-                                                                        Toast.makeText(context, "Password updated successfully! Please log in.", Toast.LENGTH_LONG).show()
-                                                                        screenMode = "login"
-                                                                        forgotEmail = ""
-                                                                        forgotOtpCode = ""
-                                                                        forgotNewPassword = ""
-                                                                        isForgotOtpSent = false
-                                                                    },
-                                                                    onFailure = { err ->
-                                                                        AppSoundPlayer.playDelete()
-                                                                        Toast.makeText(context, err.localizedMessage ?: "Failed to reset password", Toast.LENGTH_LONG).show()
-                                                                    }
-                                                                )
-                                                            }
+                                                            AppSoundPlayer.playSuccess()
+                                                            Toast.makeText(context, "Password updated successfully! Please log in.", Toast.LENGTH_LONG).show()
+                                                            screenMode = "login"
+                                                            forgotEmail = ""
+                                                            forgotOtpCode = ""
+                                                            forgotNewPassword = ""
+                                                            isForgotOtpSent = false
                                                         },
                                                         onFailure = { err ->
-                                                            isWorking = false
                                                             AppSoundPlayer.playDelete()
-                                                            Toast.makeText(context, "OTP Verification Failed: ${err.localizedMessage}", Toast.LENGTH_LONG).show()
+                                                            Toast.makeText(context, err.localizedMessage ?: "Failed to reset password", Toast.LENGTH_LONG).show()
                                                         }
                                                     )
                                                 }
