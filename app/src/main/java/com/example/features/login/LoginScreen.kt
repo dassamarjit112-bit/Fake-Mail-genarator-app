@@ -182,6 +182,11 @@ fun LoginScreen(
     }
 
     if (showNoCredentialDialog) {
+        val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
+        val currentPackageName = context.packageName
+        val currentSha1 = getAppSignaturesSHA1(context)
+        val currentClientId = config.googleClientId
+
         AlertDialog(
             onDismissRequest = { showNoCredentialDialog = false },
             icon = {
@@ -229,6 +234,111 @@ fun LoginScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         lineHeight = 18.sp
                     )
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant)
+                    )
+
+                    Text(
+                        text = "App Configuration Details (Tap to Copy):",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Package Name (Application ID):",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(currentPackageName))
+                                            Toast.makeText(context, "Copied Package Name", Toast.LENGTH_SHORT).show()
+                                        },
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ContentCopy,
+                                            contentDescription = "Copy Package Name",
+                                            modifier = Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = currentPackageName,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(0.5.dp)
+                                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            )
+
+                            Column {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "SHA-1 Certificate Fingerprint:",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(currentSha1))
+                                            Toast.makeText(context, "Copied SHA-1 Fingerprint", Toast.LENGTH_SHORT).show()
+                                        },
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ContentCopy,
+                                            contentDescription = "Copy SHA-1 Fingerprint",
+                                            modifier = Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = currentSha1,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    lineHeight = 14.sp
+                                )
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -242,11 +352,27 @@ fun LoginScreen(
                 ) {
                     Text("OK", fontWeight = FontWeight.Bold)
                 }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showNoCredentialDialog = false
+                        isWebViewRegister = (screenMode == "register")
+                        showGoogleWebView = true
+                    }
+                ) {
+                    Text("Use Web Sign-In Fallback", fontWeight = FontWeight.Bold)
+                }
             }
         )
     }
 
     if (showDevConsoleDialog) {
+        val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
+        val currentPackageName = context.packageName
+        val currentSha1 = getAppSignaturesSHA1(context)
+        val currentClientId = config.googleClientId
+
         AlertDialog(
             onDismissRequest = { showDevConsoleDialog = false },
             icon = {
@@ -279,11 +405,116 @@ fun LoginScreen(
                     )
                     
                     Text(
-                        text = "Please verify that the OAuth 2.0 client IDs, application package name, and SHA-1 certificate fingerprints are correctly set up on the Google Cloud Developer Console. For security reasons, those credentials are not shown in this application.",
+                        text = "Please verify that the OAuth 2.0 client IDs, application package name, and SHA-1 certificate fingerprints are correctly set up on the Google Cloud Developer Console.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         lineHeight = 18.sp
                     )
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant)
+                    )
+
+                    Text(
+                        text = "App Configuration Details (Tap to Copy):",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Package Name (Application ID):",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(currentPackageName))
+                                            Toast.makeText(context, "Copied Package Name", Toast.LENGTH_SHORT).show()
+                                        },
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ContentCopy,
+                                            contentDescription = "Copy Package Name",
+                                            modifier = Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = currentPackageName,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(0.5.dp)
+                                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            )
+
+                            Column {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "SHA-1 Certificate Fingerprint:",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(currentSha1))
+                                            Toast.makeText(context, "Copied SHA-1 Fingerprint", Toast.LENGTH_SHORT).show()
+                                        },
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ContentCopy,
+                                            contentDescription = "Copy SHA-1 Fingerprint",
+                                            modifier = Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = currentSha1,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    lineHeight = 14.sp
+                                )
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -296,6 +527,17 @@ fun LoginScreen(
                     )
                 ) {
                     Text("OK", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showDevConsoleDialog = false
+                        isWebViewRegister = (screenMode == "register")
+                        showGoogleWebView = true
+                    }
+                ) {
+                    Text("Use Web Sign-In Fallback", fontWeight = FontWeight.Bold)
                 }
             }
         )
@@ -1478,6 +1720,39 @@ fun GoogleWebViewDialog(
                 }
             }
         }
+    }
+}
+
+fun getAppSignaturesSHA1(context: android.content.Context): String {
+    return try {
+        val packageManager = context.packageManager
+        val packageName = context.packageName
+        val signatures = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            val packageInfo = packageManager.getPackageInfo(packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+            packageInfo.signingInfo?.apkContentsSigners
+        } else {
+            @Suppress("DEPRECATION")
+            val packageInfo = packageManager.getPackageInfo(packageName, android.content.pm.PackageManager.GET_SIGNATURES)
+            @Suppress("DEPRECATION")
+            packageInfo.signatures
+        }
+        
+        if (signatures != null && signatures.isNotEmpty()) {
+            val md = java.security.MessageDigest.getInstance("SHA-1")
+            val publicKey = md.digest(signatures[0].toByteArray())
+            val hexString = StringBuilder()
+            for (i in publicKey.indices) {
+                val appendString = Integer.toHexString(0xFF and publicKey[i].toInt())
+                if (appendString.length == 1) hexString.append("0")
+                hexString.append(appendString)
+                if (i < publicKey.size - 1) hexString.append(":")
+            }
+            hexString.toString().uppercase(java.util.Locale.US)
+        } else {
+            "No signature found"
+        }
+    } catch (e: Exception) {
+        e.localizedMessage ?: "Error getting SHA-1"
     }
 }
 
