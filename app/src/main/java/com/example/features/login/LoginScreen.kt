@@ -98,62 +98,32 @@ fun LoginScreen(
         }
 
         val credentialManager = androidx.credentials.CredentialManager.create(context)
+        
+        // Build both standard Google credential options to allow native picker to display all accounts synced to the device
         val googleIdOption = com.google.android.libraries.identity.googleid.GetGoogleIdOption.Builder()
             .setFilterByAuthorizedAccounts(false)
             .setServerClientId(webClientId)
             .setAutoSelectEnabled(false)
             .build()
 
+        val signInOption = com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption.Builder(webClientId)
+            .build()
+
         val request = androidx.credentials.GetCredentialRequest.Builder()
             .addCredentialOption(googleIdOption)
+            .addCredentialOption(signInOption)
             .build()
 
         isWorking = true
         coroutineScope.launch {
-            var finalResult: androidx.credentials.GetCredentialResponse? = null
-            var lastError: Exception? = null
-
-            // Step 1: Try standard GetGoogleIdOption (with filter false)
             try {
-                finalResult = credentialManager.getCredential(
+                // Request credentials from native Credential Manager
+                val result = credentialManager.getCredential(
                     context = context,
                     request = request
                 )
-            } catch (e: Exception) {
-                lastError = e
-                android.util.Log.d("GoogleAuth", "GetGoogleIdOption failed, checking fallback: ${e.localizedMessage}")
-            }
-
-            // Step 2: Fallback if first attempt failed or returned no result
-            if (finalResult == null) {
-                val errMsg = lastError?.localizedMessage ?: ""
-                val isNoCredential = lastError is androidx.credentials.exceptions.NoCredentialException || 
-                        errMsg.contains("NoCredentialException", ignoreCase = true) || 
-                        errMsg.contains("no credential", ignoreCase = true) ||
-                        errMsg.contains("No credentials", ignoreCase = true)
-
-                if (isNoCredential) {
-                    try {
-                        android.util.Log.d("GoogleAuth", "Triggering GetSignInWithGoogleOption fallback...")
-                        val fallbackOption = com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption.Builder(webClientId).build()
-                        val fallbackRequest = androidx.credentials.GetCredentialRequest.Builder()
-                            .addCredentialOption(fallbackOption)
-                            .build()
-                        
-                        finalResult = credentialManager.getCredential(
-                            context = context,
-                            request = fallbackRequest
-                        )
-                    } catch (fallbackEx: Exception) {
-                        lastError = fallbackEx
-                        android.util.Log.e("GoogleAuth", "Fallback GetSignInWithGoogleOption also failed", fallbackEx)
-                    }
-                }
-            }
-
-            // Step 3: Handle result or show final dialog/error
-            if (finalResult != null) {
-                val credential = finalResult.credential
+                
+                val credential = result.credential
                 if (credential is androidx.credentials.CustomCredential && 
                     credential.type == com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val googleIdTokenCredential = com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.createFrom(credential.data)
@@ -180,15 +150,25 @@ fun LoginScreen(
                     isWorking = false
                     Toast.makeText(context, "Unsupported credential type", Toast.LENGTH_SHORT).show()
                 }
-            } else {
+            } catch (e: Exception) {
                 isWorking = false
-                val e = lastError ?: Exception("Unknown error")
                 val errMsg = e.localizedMessage ?: ""
-                android.util.Log.d("GoogleAuth", "Google Sign-In native flow did not complete. Switching to Web Sign-In fallback. Error: $errMsg")
+                android.util.Log.e("GoogleAuth", "Google Sign-In native flow failed: $errMsg", e)
                 
-                isWebViewRegister = isRegister
-                showGoogleWebView = true
-                Toast.makeText(context, "Launching Google Web Sign-In...", Toast.LENGTH_SHORT).show()
+                val isNoCredential = e is androidx.credentials.exceptions.NoCredentialException || 
+                        errMsg.contains("NoCredentialException", ignoreCase = true) || 
+                        errMsg.contains("no credential", ignoreCase = true) ||
+                        errMsg.contains("No credentials", ignoreCase = true)
+                
+                if (isNoCredential) {
+                    showNoCredentialDialog = true
+                } else if (e is androidx.credentials.exceptions.GetCredentialCancellationException || 
+                           errMsg.contains("CancellationException", ignoreCase = true) ||
+                           errMsg.contains("cancelled", ignoreCase = true)) {
+                    Toast.makeText(context, "Google Sign-In cancelled", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Google Sign-In failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
@@ -237,35 +217,18 @@ fun LoginScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         lineHeight = 18.sp
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Or, bypass this entirely and sign in via our secure, high-compatibility in-app web browser login instead!",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                        lineHeight = 16.sp
-                    )
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
                         showNoCredentialDialog = false
-                        isWebViewRegister = (screenMode == "register")
-                        showGoogleWebView = true
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary
                     )
                 ) {
-                    Text("Use Web Sign-In Fallback", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showNoCredentialDialog = false }
-                ) {
-                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("OK", fontWeight = FontWeight.Bold)
                 }
             }
         )

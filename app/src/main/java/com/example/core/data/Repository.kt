@@ -57,7 +57,8 @@ class MailRepository(
         val url = sharedPrefs.getString("supabase_url", "https://vfjmgsprobnnbmkewrdx.supabase.co") ?: "https://vfjmgsprobnnbmkewrdx.supabase.co"
         val key = sharedPrefs.getString("supabase_anon_key", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZmam1nc3Byb2JubmJta2V3cmR4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM2MzQxMzYsImV4cCI6MjA5OTIxMDEzNn0.VOaFDwCak_5Zpu7509i8JgFUMj_4RL4h1D2kUA4bLfo") ?: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZmam1nc3Byb2JubmJta2V3cmR4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM2MzQxMzYsImV4cCI6MjA5OTIxMDEzNn0.VOaFDwCak_5Zpu7509i8JgFUMj_4RL4h1D2kUA4bLfo"
         val enabled = sharedPrefs.getBoolean("supabase_enabled", true)
-        val googleClientId = BuildConfig.GOOGLE_CLIENT_ID
+        val savedGoogleClientId = sharedPrefs.getString("google_client_id", null)
+        val googleClientId = if (!savedGoogleClientId.isNullOrBlank()) savedGoogleClientId else BuildConfig.GOOGLE_CLIENT_ID
         return SupabaseConfig(url, key, enabled, googleClientId)
     }
 
