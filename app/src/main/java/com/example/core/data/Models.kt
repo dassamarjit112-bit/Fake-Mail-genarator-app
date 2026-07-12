@@ -81,5 +81,6 @@ data class SupportReplyRequest(
 data class SupabaseConfig(
     val url: String = "",
     val anonKey: String = "",
-    val isSupabaseEnabled: Boolean = false
+    val isSupabaseEnabled: Boolean = false,
+    val googleClientId: String = ""
 )

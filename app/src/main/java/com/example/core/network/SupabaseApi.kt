@@ -212,6 +212,13 @@ interface SupabaseApi {
         @Header("apikey") apiKey: String
     ): retrofit2.Response<SupabaseAuthResponse>
 
+    @POST("auth/v1/token")
+    suspend fun loginWithIdToken(
+        @Query("grant_type") grantType: String = "id_token",
+        @Body request: SupabaseIdTokenRequest,
+        @Header("apikey") apiKey: String
+    ): retrofit2.Response<SupabaseAuthResponse>
+
     @PUT("auth/v1/user")
     suspend fun updateUserPassword(
         @Body request: SupabaseUpdateUserPasswordRequest,
@@ -278,5 +285,12 @@ data class SupabasePasswordAuthRequest(
 @com.squareup.moshi.JsonClass(generateAdapter = true)
 data class SupabaseUpdateUserPasswordRequest(
     val password: String
+)
+
+@com.squareup.moshi.JsonClass(generateAdapter = true)
+data class SupabaseIdTokenRequest(
+    val provider: String = "google",
+    @com.squareup.moshi.Json(name = "id_token") val idToken: String,
+    @com.squareup.moshi.Json(name = "nonce") val nonce: String? = null
 )
 

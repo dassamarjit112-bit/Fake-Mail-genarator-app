@@ -41,6 +41,7 @@ fun AccountScreen(
 
     var usernameInput by remember { mutableStateOf("") }
     var supabaseEnabled by remember { mutableStateOf(false) }
+    var googleClientIdInput by remember { mutableStateOf("") }
 
     var showAdminPanel by remember { mutableStateOf(false) }
 
@@ -66,6 +67,7 @@ fun AccountScreen(
 
     LaunchedEffect(config) {
         supabaseEnabled = config.isSupabaseEnabled
+        googleClientIdInput = config.googleClientId
     }
 
     if (showAdminPanel) {
@@ -354,9 +356,10 @@ fun AccountScreen(
                             onCheckedChange = { checked ->
                                 supabaseEnabled = checked
                                 viewModel.saveSupabaseConfig(
-                                    url = "https://vfjmgsprobnnbmkewrdx.supabase.co",
-                                    key = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZmam1nc3Byb2JubmJta2V3cmR4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM2MzQxMzYsImV4cCI6MjA5OTIxMDEzNn0.VOaFDwCak_5Zpu7509i8JgFUMj_4RL4h1D2kUA4bLfo",
-                                    enabled = checked
+                                    url = config.url,
+                                    key = config.anonKey,
+                                    enabled = checked,
+                                    googleClientId = googleClientIdInput
                                 )
                                 Toast.makeText(context, if (checked) "Connected to Cloud Matrix" else "Offline Mode Enabled", Toast.LENGTH_SHORT).show()
                             },
@@ -365,6 +368,39 @@ fun AccountScreen(
                                 checkedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
                             )
                         )
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Text(
+                        text = "Google OAuth Web Client ID",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    OutlinedTextField(
+                        value = googleClientIdInput,
+                        onValueChange = { googleClientIdInput = it },
+                        placeholder = { Text("Enter Google Web Client ID") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            viewModel.saveSupabaseConfig(
+                                url = config.url,
+                                key = config.anonKey,
+                                enabled = supabaseEnabled,
+                                googleClientId = googleClientIdInput
+                            )
+                            Toast.makeText(context, "Google Client ID Saved", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.align(Alignment.End),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Save Client ID")
                     }
                 }
             }

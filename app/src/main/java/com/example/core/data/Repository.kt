@@ -56,14 +56,16 @@ class MailRepository(
         val url = sharedPrefs.getString("supabase_url", "https://vfjmgsprobnnbmkewrdx.supabase.co") ?: "https://vfjmgsprobnnbmkewrdx.supabase.co"
         val key = sharedPrefs.getString("supabase_anon_key", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZmam1nc3Byb2JubmJta2V3cmR4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM2MzQxMzYsImV4cCI6MjA5OTIxMDEzNn0.VOaFDwCak_5Zpu7509i8JgFUMj_4RL4h1D2kUA4bLfo") ?: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZmam1nc3Byb2JubmJta2V3cmR4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM2MzQxMzYsImV4cCI6MjA5OTIxMDEzNn0.VOaFDwCak_5Zpu7509i8JgFUMj_4RL4h1D2kUA4bLfo"
         val enabled = sharedPrefs.getBoolean("supabase_enabled", true)
-        return SupabaseConfig(url, key, enabled)
+        val googleClientId = sharedPrefs.getString("google_client_id", "1069473525766-41ph37euchuq5accjc0j5pd6jebu2lam.apps.googleusercontent.com") ?: "1069473525766-41ph37euchuq5accjc0j5pd6jebu2lam.apps.googleusercontent.com"
+        return SupabaseConfig(url, key, enabled, googleClientId)
     }
 
-    suspend fun saveSupabaseConfig(url: String, key: String, enabled: Boolean) = withContext(Dispatchers.IO) {
+    suspend fun saveSupabaseConfig(url: String, key: String, enabled: Boolean, googleClientId: String = "") = withContext(Dispatchers.IO) {
         sharedPrefs.edit()
             .putString("supabase_url", url)
             .putString("supabase_anon_key", key)
             .putBoolean("supabase_enabled", enabled)
+            .putString("google_client_id", googleClientId)
             .apply()
         
         // After configuration change, trigger user re-login to verify connection
@@ -479,6 +481,121 @@ class MailRepository(
         return@withContext Result.failure(Exception("Account not found. Please register a new account first!"))
     }
 
+    suspend fun loginWithGoogleIdToken(
+        idToken: String,
+        isRegisterOnly: Boolean,
+        isLoginOnly: Boolean
+    ): Result<UserEntity> = withContext(Dispatchers.IO) {
+        val config = getSupabaseConfig()
+        if (!config.isSupabaseEnabled || config.url.isBlank() || config.anonKey.isBlank()) {
+            return@withContext Result.failure(Exception("Supabase integration is not enabled. Please enable it in Settings first!"))
+        }
+
+        try {
+            val api = com.example.core.network.SupabaseApi.createService(config.url)
+            
+            val req = com.example.core.network.SupabaseIdTokenRequest(
+                provider = "google",
+                idToken = idToken
+            )
+            val authResponse = api.loginWithIdToken(
+                request = req,
+                apiKey = config.anonKey
+            )
+
+            if (authResponse.isSuccessful) {
+                val authBody = authResponse.body()
+                val authUser = authBody?.user
+                val accessToken = authBody?.accessToken
+                if (authUser != null) {
+                    val resolvedEmail = authUser.email ?: ""
+                    
+                    // Use the user's own Access Token for Bearer Authorization when interacting with Supabase functions and tables.
+                    // This ensures full compliance with Supabase Row Level Security (RLS) rules.
+                    val bearerToken = if (!accessToken.isNullOrBlank()) "Bearer $accessToken" else "Bearer ${config.anonKey}"
+                    
+                    var matchedUser: UserEntity? = null
+                    
+                    // 1. Try to find the user by their exact Supabase Auth UUID (most robust)
+                    try {
+                        val remoteUsersById = api.getUserById(
+                            idFilter = "eq.${authUser.id}",
+                            apiKey = config.anonKey,
+                            authHeader = bearerToken
+                        )
+                        if (remoteUsersById.isNotEmpty()) {
+                            matchedUser = remoteUsersById.first()
+                        }
+                    } catch (e: Exception) {
+                        Log.w("MailRepository", "Lookup profile by ID during Google auth failed", e)
+                    }
+
+                    // 2. If not found by ID, fallback to searching by Email
+                    if (matchedUser == null && resolvedEmail.isNotBlank()) {
+                        try {
+                            val remoteUsersByEmail = api.getUser(
+                                deviceToken = "eq.$resolvedEmail",
+                                apiKey = config.anonKey,
+                                authHeader = bearerToken
+                            )
+                            if (remoteUsersByEmail.isNotEmpty()) {
+                                matchedUser = remoteUsersByEmail.first()
+                            }
+                        } catch (e: Exception) {
+                            Log.w("MailRepository", "Lookup profile by email during Google auth failed", e)
+                        }
+                    }
+
+                    if (isRegisterOnly && matchedUser != null) {
+                        return@withContext Result.failure(Exception("This Google account is already registered! Please use the Login screen to log in."))
+                    }
+
+                    if (isLoginOnly && matchedUser == null) {
+                        return@withContext Result.failure(Exception("This Google account is not registered yet! Please use the Registration screen to sign up."))
+                    }
+
+                    val finalUser = matchedUser ?: UserEntity(
+                        id = authUser.id,
+                        deviceToken = resolvedEmail,
+                        username = resolvedEmail.substringBefore("@"),
+                        password = "OAuthUserPass123!",
+                        isAdmin = false,
+                        createdAt = null
+                    )
+
+                    userDao.replaceActiveUser(finalUser)
+
+                    // 3. Sync or insert the Google authenticated user into Supabase's public users table
+                    try {
+                        val createResponse = api.createUser(
+                            user = SupabaseUser.fromEntity(finalUser),
+                            apiKey = config.anonKey,
+                            authHeader = bearerToken,
+                            prefer = "resolution=merge-duplicates,return=representation",
+                            onConflict = "id"
+                        )
+                        if (createResponse.isSuccessful) {
+                            Log.i("MailRepository", "Google user profile successfully synchronized in Supabase database")
+                        } else {
+                            val errorBody = createResponse.errorBody()?.string() ?: ""
+                            Log.e("MailRepository", "Supabase DB sync failed: ${createResponse.code()} $errorBody")
+                        }
+                    } catch (ex: Exception) {
+                        Log.e("MailRepository", "Failed to sync Google user to public table", ex)
+                    }
+
+                    return@withContext Result.success(finalUser)
+                }
+            }
+            
+            val errorBody = authResponse.errorBody()?.string() ?: "Google authentication failed"
+            return@withContext Result.failure(Exception("Google Sign-In Failed: $errorBody"))
+        } catch (e: Exception) {
+            Log.e("MailRepository", "Error during Google ID Token login", e)
+            return@withContext Result.failure(Exception("Google Auth failed: ${e.localizedMessage}"))
+        }
+    }
+
     suspend fun resetPassword(
         email: String,
         otpCode: String,
@@ -736,19 +853,10 @@ class MailRepository(
     suspend fun generateNewInbox(userId: String, requestedAddress: String? = null): InboxEntity = withContext(Dispatchers.IO) {
         val domain = "hx.favglobal.in"
         val cleanEmail = (requestedAddress?.trim() ?: run {
-            val adjectives = listOf(
-                "swift", "cosmic", "crystal", "pure", "nexus", "quantum", "zenith", "aurora",
-                "stellar", "orbit", "luna", "nova", "haven", "apex", "breeze", "echo",
-                "spark", "glow", "vortex", "alpha", "omega", "silent", "velvet", "prime"
-            )
-            val nouns = listOf(
-                "flow", "space", "mail", "post", "wave", "drop", "beam", "path", "note",
-                "grid", "core", "port", "box", "link", "hub", "zone", "cloud", "pulse", "nest"
-            )
-            val adjective = adjectives.random()
-            val noun = nouns.random()
-            val randomNum = (100..999).random()
-            "$adjective.$noun.$randomNum@$domain"
+            val length = (7..8).random()
+            val allowedChars = ('a'..'z')
+            val randomString = (1..length).map { allowedChars.random() }.joinToString("")
+            "$randomString@$domain"
         }).lowercase()
 
         val inboxId = UUID.randomUUID().toString()

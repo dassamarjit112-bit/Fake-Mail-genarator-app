@@ -73,6 +73,146 @@ fun LoginScreen(
 
     // Resend OTP countdown timer
     var countdownTime by remember { mutableStateOf(0) }
+    var showNoCredentialDialog by remember { mutableStateOf(false) }
+
+    val config by viewModel.supabaseConfig.collectAsState()
+
+    fun triggerGoogleAuth(isRegister: Boolean) {
+        val webClientId = config.googleClientId
+        if (webClientId.isBlank()) {
+            Toast.makeText(context, "Google Web Client ID is not configured. Please configure it in Account Settings.", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        val credentialManager = androidx.credentials.CredentialManager.create(context)
+        val googleIdOption = com.google.android.libraries.identity.googleid.GetGoogleIdOption.Builder()
+            .setFilterByAuthorizedAccounts(false)
+            .setServerClientId(webClientId)
+            .setAutoSelectEnabled(false)
+            .build()
+
+        val request = androidx.credentials.GetCredentialRequest.Builder()
+            .addCredentialOption(googleIdOption)
+            .build()
+
+        isWorking = true
+        coroutineScope.launch {
+            try {
+                val result = credentialManager.getCredential(
+                    context = context,
+                    request = request
+                )
+                val credential = result.credential
+                if (credential is androidx.credentials.CustomCredential && 
+                    credential.type == com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                    val googleIdTokenCredential = com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.createFrom(credential.data)
+                    val idToken = googleIdTokenCredential.idToken
+                    
+                    viewModel.loginWithGoogleIdToken(
+                        idToken = idToken,
+                        isRegisterOnly = isRegister,
+                        isLoginOnly = !isRegister
+                    ) { authResult ->
+                        isWorking = false
+                        authResult.fold(
+                            onSuccess = { user ->
+                                AppSoundPlayer.playSuccess()
+                                Toast.makeText(context, "Welcome back, ${user.username}!", Toast.LENGTH_LONG).show()
+                            },
+                            onFailure = { err ->
+                                AppSoundPlayer.playDelete()
+                                Toast.makeText(context, "Google Auth Failed: ${err.localizedMessage}", Toast.LENGTH_LONG).show()
+                            }
+                        )
+                    }
+                } else {
+                    isWorking = false
+                    Toast.makeText(context, "Unsupported credential type", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                isWorking = false
+                android.util.Log.e("GoogleAuth", "Credential Manager failed", e)
+                val errMsg = e.localizedMessage ?: ""
+                val isNoCredential = e is androidx.credentials.exceptions.NoCredentialException || 
+                        errMsg.contains("NoCredentialException", ignoreCase = true) || 
+                        errMsg.contains("no credential", ignoreCase = true) ||
+                        errMsg.contains("No credentials", ignoreCase = true)
+                
+                if (isNoCredential) {
+                    showNoCredentialDialog = true
+                } else if (e is androidx.credentials.exceptions.GetCredentialCancellationException || 
+                           errMsg.contains("CancellationException", ignoreCase = true) ||
+                           errMsg.contains("cancelled", ignoreCase = true)) {
+                    Toast.makeText(context, "Google Sign-In cancelled", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Google Sign-In failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    if (showNoCredentialDialog) {
+        AlertDialog(
+            onDismissRequest = { showNoCredentialDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(36.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "No Google Account Found",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Android's Credential Manager could not find any active Google Accounts configured on this device.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "To resolve this and use Google Sign-In:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "1. Open your Android device Settings app.\n" +
+                               "2. Go to Google (or Passwords & Accounts -> Add Account).\n" +
+                               "3. Sign in to your Google account.\n" +
+                               "4. Return to the app and tap Sign In again.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 18.sp
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "If you are running in a simulator or development sandbox without Google Play Services accounts, please sign in using the fully-supported Email & OTP verification flow.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        lineHeight = 16.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showNoCredentialDialog = false }
+                ) {
+                    Text("Got It", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
 
     // Launch countdown whenever countdownTime > 0
     LaunchedEffect(countdownTime) {
@@ -412,6 +552,55 @@ fun LoginScreen(
                                             )
                                         }
                                     }
+
+                                    Spacer(modifier = Modifier.height(16.dp))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.2f))
+                                        Text(
+                                            text = "OR",
+                                            modifier = Modifier.padding(horizontal = 16.dp),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                        )
+                                        HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.2f))
+                                    }
+
+                                    Spacer(modifier = Modifier.height(16.dp))
+
+                                    OutlinedButton(
+                                        onClick = { triggerGoogleAuth(isRegister = false) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(52.dp)
+                                            .testTag("google_login_button"),
+                                        shape = RoundedCornerShape(16.dp),
+                                        enabled = !isWorking,
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            contentColor = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.AccountCircle,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(20.dp),
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text(
+                                                "Sign In with Google",
+                                                fontWeight = FontWeight.Bold,
+                                                style = MaterialTheme.typography.titleMedium
+                                            )
+                                        }
+                                    }
                                 }
                                 "register" -> {
                                     // EMAIL
@@ -491,6 +680,55 @@ fun LoginScreen(
                                             } else {
                                                 Text(
                                                     "Request OTP Code",
+                                                    fontWeight = FontWeight.Bold,
+                                                    style = MaterialTheme.typography.titleMedium
+                                                )
+                                            }
+                                        }
+
+                                        Spacer(modifier = Modifier.height(16.dp))
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.2f))
+                                            Text(
+                                                text = "OR",
+                                                modifier = Modifier.padding(horizontal = 16.dp),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                            )
+                                            HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.2f))
+                                        }
+
+                                        Spacer(modifier = Modifier.height(16.dp))
+
+                                        OutlinedButton(
+                                            onClick = { triggerGoogleAuth(isRegister = true) },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(52.dp)
+                                                .testTag("google_register_button"),
+                                            shape = RoundedCornerShape(16.dp),
+                                            enabled = !isWorking,
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                contentColor = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.AccountCircle,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(20.dp),
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                                Spacer(modifier = Modifier.width(10.dp))
+                                                Text(
+                                                    "Sign Up with Google",
                                                     fontWeight = FontWeight.Bold,
                                                     style = MaterialTheme.typography.titleMedium
                                                 )

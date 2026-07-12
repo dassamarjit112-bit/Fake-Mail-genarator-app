@@ -284,6 +284,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun loginWithGoogleIdToken(
+        idToken: String,
+        isRegisterOnly: Boolean,
+        isLoginOnly: Boolean,
+        onResult: (Result<UserEntity>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = repository.loginWithGoogleIdToken(idToken, isRegisterOnly, isLoginOnly)
+            if (result.isSuccess) {
+                syncUserProfile()
+            }
+            onResult(result)
+        }
+    }
+
     fun resetPassword(
         email: String,
         otpCode: String,
@@ -319,10 +334,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveSupabaseConfig(url: String, key: String, enabled: Boolean) {
+    fun saveSupabaseConfig(url: String, key: String, enabled: Boolean, googleClientId: String = "") {
         viewModelScope.launch {
             _isRefreshing.value = true
-            repository.saveSupabaseConfig(url, key, enabled)
+            repository.saveSupabaseConfig(url, key, enabled, googleClientId)
             _supabaseConfig.value = repository.getSupabaseConfig()
             _isRefreshing.value = false
         }
