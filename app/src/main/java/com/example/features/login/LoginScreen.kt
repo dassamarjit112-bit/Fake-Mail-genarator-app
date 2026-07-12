@@ -87,6 +87,7 @@ fun LoginScreen(
     // Resend OTP countdown timer
     var countdownTime by remember { mutableStateOf(0) }
     var showNoCredentialDialog by remember { mutableStateOf(false) }
+    var showDevConsoleDialog by remember { mutableStateOf(false) }
 
     val config by viewModel.supabaseConfig.collectAsState()
 
@@ -160,7 +161,14 @@ fun LoginScreen(
                         errMsg.contains("no credential", ignoreCase = true) ||
                         errMsg.contains("No credentials", ignoreCase = true)
                 
-                if (isNoCredential) {
+                val isDevConsoleError = errMsg.contains("28444", ignoreCase = true) ||
+                        errMsg.contains("developer console", ignoreCase = true) ||
+                        errMsg.contains("DEVELOPER_ERROR", ignoreCase = true) ||
+                        errMsg.contains("ApiException: 10", ignoreCase = true)
+                
+                if (isDevConsoleError) {
+                    showDevConsoleDialog = true
+                } else if (isNoCredential) {
                     showNoCredentialDialog = true
                 } else if (e is androidx.credentials.exceptions.GetCredentialCancellationException || 
                            errMsg.contains("CancellationException", ignoreCase = true) ||
@@ -174,11 +182,6 @@ fun LoginScreen(
     }
 
     if (showNoCredentialDialog) {
-        val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
-        val currentPackageName = context.packageName
-        val currentSha1 = getAppSignaturesSHA1(context)
-        val currentClientId = config.googleClientId
-
         AlertDialog(
             onDismissRequest = { showNoCredentialDialog = false },
             icon = {
@@ -191,7 +194,7 @@ fun LoginScreen(
             },
             title = {
                 Text(
-                    text = "Google Auth Configuration Required",
+                    text = "No Google Account Found",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
@@ -205,176 +208,26 @@ fun LoginScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "Android's Credential Manager returned 'No Credentials'. This usually indicates a signature (SHA-1) or package name mismatch with the Google Cloud Console credentials setup.",
+                        text = "Android's Credential Manager could not find any active Google Accounts configured on this device.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-
-                    // Box line divider
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(MaterialTheme.colorScheme.outlineVariant)
-                    )
-
+                    
                     Text(
-                        text = "Your App Details (Tap to Copy):",
+                        text = "To resolve this and use Google Sign-In:",
                         style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
-
-                    // Card with dynamic copyable credentials
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                        ),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            // Package Name Row
-                            Column {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "1. Package Name (Application ID):",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    IconButton(
-                                        onClick = {
-                                            clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(currentPackageName))
-                                            Toast.makeText(context, "Copied Package Name", Toast.LENGTH_SHORT).show()
-                                        },
-                                        modifier = Modifier.size(24.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.ContentCopy,
-                                            contentDescription = "Copy Package Name",
-                                            modifier = Modifier.size(16.dp),
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = currentPackageName,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-
-                            // Thin divider
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(0.5.dp)
-                                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                            )
-
-                            // SHA-1 Fingerprint Row
-                            Column {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "2. SHA-1 Signing Fingerprint:",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    IconButton(
-                                        onClick = {
-                                            clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(currentSha1))
-                                            Toast.makeText(context, "Copied SHA-1 Fingerprint", Toast.LENGTH_SHORT).show()
-                                        },
-                                        modifier = Modifier.size(24.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.ContentCopy,
-                                            contentDescription = "Copy SHA-1 Fingerprint",
-                                            modifier = Modifier.size(16.dp),
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = currentSha1,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    lineHeight = 14.sp
-                                )
-                            }
-
-                            // Thin divider
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(0.5.dp)
-                                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                            )
-
-                            // Web Application Client ID Row
-                            Column {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "3. Web Application Client ID:",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    IconButton(
-                                        onClick = {
-                                            clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(currentClientId))
-                                            Toast.makeText(context, "Copied Web Client ID", Toast.LENGTH_SHORT).show()
-                                        },
-                                        modifier = Modifier.size(24.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.ContentCopy,
-                                            contentDescription = "Copy Client ID",
-                                            modifier = Modifier.size(16.dp),
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = if (currentClientId.isBlank()) "NOT CONFIGURED IN ENV" else currentClientId,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (currentClientId.isBlank()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                                    lineHeight = 14.sp
-                                )
-                            }
-                        }
-                    }
-
+                    
                     Text(
-                        text = "How to Fix immediately:\n" +
-                               "1. Open Google Cloud Console > Credentials.\n" +
-                               "2. Click '+ Create Credentials' > 'OAuth client ID'.\n" +
-                               "3. Select 'Android' as Application Type.\n" +
-                               "4. Paste the Package Name and SHA-1 shown above to register your Android app signature.\n" +
-                               "5. Ensure your Web Application Client ID (above) is saved in the app Settings or the .env file.",
+                        text = "1. Go to your device's Settings.\n" +
+                               "2. Open Passwords & Accounts (or Google -> Accounts).\n" +
+                               "3. Ensure your Google account is added and active.\n" +
+                               "4. Return to the app and try signing in again.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        lineHeight = 16.sp
+                        lineHeight = 18.sp
                     )
                 }
             },
@@ -382,6 +235,61 @@ fun LoginScreen(
                 Button(
                     onClick = {
                         showNoCredentialDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary
+                    )
+                ) {
+                    Text("OK", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
+    if (showDevConsoleDialog) {
+        AlertDialog(
+            onDismissRequest = { showDevConsoleDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Build,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(36.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Google Sign-In Configuration Required",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "The Google Sign-In service is not configured correctly for this application.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    
+                    Text(
+                        text = "Please verify that the OAuth 2.0 client IDs, application package name, and SHA-1 certificate fingerprints are correctly set up on the Google Cloud Developer Console. For security reasons, those credentials are not shown in this application.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 18.sp
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDevConsoleDialog = false
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary
@@ -1573,37 +1481,6 @@ fun GoogleWebViewDialog(
     }
 }
 
-fun getAppSignaturesSHA1(context: android.content.Context): String {
-    return try {
-        val packageManager = context.packageManager
-        val packageName = context.packageName
-        val signatures = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-            val packageInfo = packageManager.getPackageInfo(packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
-            packageInfo.signingInfo?.apkContentsSigners
-        } else {
-            @Suppress("DEPRECATION")
-            val packageInfo = packageManager.getPackageInfo(packageName, android.content.pm.PackageManager.GET_SIGNATURES)
-            @Suppress("DEPRECATION")
-            packageInfo.signatures
-        }
-        
-        if (signatures != null && signatures.isNotEmpty()) {
-            val md = java.security.MessageDigest.getInstance("SHA-1")
-            val publicKey = md.digest(signatures[0].toByteArray())
-            val hexString = StringBuilder()
-            for (i in publicKey.indices) {
-                val appendString = Integer.toHexString(0xFF and publicKey[i].toInt())
-                if (appendString.length == 1) hexString.append("0")
-                hexString.append(appendString)
-                if (i < publicKey.size - 1) hexString.append(":")
-            }
-            hexString.toString().uppercase(java.util.Locale.US)
-        } else {
-            "No signature found"
-        }
-    } catch (e: Exception) {
-        e.localizedMessage ?: "Error getting SHA-1"
-    }
-}
+
 
 
