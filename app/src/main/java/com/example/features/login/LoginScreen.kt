@@ -184,20 +184,11 @@ fun LoginScreen(
                 isWorking = false
                 val e = lastError ?: Exception("Unknown error")
                 val errMsg = e.localizedMessage ?: ""
-                val isNoCredential = e is androidx.credentials.exceptions.NoCredentialException || 
-                        errMsg.contains("NoCredentialException", ignoreCase = true) || 
-                        errMsg.contains("no credential", ignoreCase = true) ||
-                        errMsg.contains("No credentials", ignoreCase = true)
+                android.util.Log.d("GoogleAuth", "Google Sign-In native flow did not complete. Switching to Web Sign-In fallback. Error: $errMsg")
                 
-                if (isNoCredential) {
-                    showNoCredentialDialog = true
-                } else if (e is androidx.credentials.exceptions.GetCredentialCancellationException || 
-                           errMsg.contains("CancellationException", ignoreCase = true) ||
-                           errMsg.contains("cancelled", ignoreCase = true)) {
-                    Toast.makeText(context, "Google Sign-In cancelled", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(context, "Google Sign-In failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
-                }
+                isWebViewRegister = isRegister
+                showGoogleWebView = true
+                Toast.makeText(context, "Launching Google Web Sign-In...", Toast.LENGTH_SHORT).show()
             }
         }
     }
