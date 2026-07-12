@@ -92,91 +92,55 @@ fun LoginScreen(
     val config by viewModel.supabaseConfig.collectAsState()
 
     fun triggerGoogleAuth(isRegister: Boolean) {
-        val webClientId = config.googleClientId
-        if (webClientId.isBlank()) {
-            Toast.makeText(context, "Google Web Client ID is not configured. Please configure it in Account Settings.", Toast.LENGTH_LONG).show()
-            return
-        }
-
-        val credentialManager = androidx.credentials.CredentialManager.create(context)
-        
-        // Build both standard Google credential options to allow native picker to display all accounts synced to the device
-        val googleIdOption = com.google.android.libraries.identity.googleid.GetGoogleIdOption.Builder()
-            .setFilterByAuthorizedAccounts(false)
-            .setServerClientId(webClientId)
-            .setAutoSelectEnabled(false)
-            .build()
-
-        val signInOption = com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption.Builder(webClientId)
-            .build()
-
-        val request = androidx.credentials.GetCredentialRequest.Builder()
-            .addCredentialOption(googleIdOption)
-            .addCredentialOption(signInOption)
-            .build()
-
         isWorking = true
         coroutineScope.launch {
             try {
-                // Request credentials from native Credential Manager
-                val result = credentialManager.getCredential(
-                    context = context,
-                    request = request
-                )
+                android.util.Log.i("ClerkAuth", "Starting Clerk Google Sign-In flow...")
+                val result = com.clerk.signin.SignIn.Companion.authenticateWithGoogle()
                 
-                val credential = result.credential
-                if (credential is androidx.credentials.CustomCredential && 
-                    credential.type == com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                    val googleIdTokenCredential = com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.createFrom(credential.data)
-                    val idToken = googleIdTokenCredential.idToken
-                    
-                    viewModel.loginWithGoogleIdToken(
-                        idToken = idToken,
-                        isRegisterOnly = isRegister,
-                        isLoginOnly = !isRegister
-                    ) { authResult ->
-                        isWorking = false
-                        authResult.fold(
-                            onSuccess = { user ->
-                                AppSoundPlayer.playSuccess()
-                                Toast.makeText(context, "Welcome back, ${user.username}!", Toast.LENGTH_LONG).show()
-                            },
-                            onFailure = { err ->
-                                AppSoundPlayer.playDelete()
-                                Toast.makeText(context, "Google Auth Failed: ${err.localizedMessage}", Toast.LENGTH_LONG).show()
+                when (result) {
+                    is com.clerk.network.serialization.ClerkResult.Success -> {
+                        val clerkUser = com.clerk.Clerk.user
+                        if (clerkUser != null) {
+                            android.util.Log.i("ClerkAuth", "Clerk Sign-In Success! Clerk User ID: ${clerkUser.id}")
+                            viewModel.loginWithClerk(clerkUser) { authResult ->
+                                isWorking = false
+                                authResult.fold(
+                                    onSuccess = { user ->
+                                        AppSoundPlayer.playSuccess()
+                                        Toast.makeText(context, "Welcome, ${user.username} (via Clerk)!", Toast.LENGTH_LONG).show()
+                                    },
+                                    onFailure = { err ->
+                                        AppSoundPlayer.playDelete()
+                                        Toast.makeText(context, "Supabase Sync Failed: ${err.localizedMessage}", Toast.LENGTH_LONG).show()
+                                    }
+                                )
                             }
-                        )
+                        } else {
+                            isWorking = false
+                            Toast.makeText(context, "Clerk login succeeded but active user is null.", Toast.LENGTH_LONG).show()
+                        }
                     }
-                } else {
-                    isWorking = false
-                    Toast.makeText(context, "Unsupported credential type", Toast.LENGTH_SHORT).show()
+                    is com.clerk.network.serialization.ClerkResult.Failure -> {
+                        isWorking = false
+                        val throwable = result.throwable
+                        val errMsg = throwable?.localizedMessage ?: result.error?.toString() ?: "Unknown Clerk error"
+                        android.util.Log.e("ClerkAuth", "Clerk Google Sign-In failed: $errMsg", throwable)
+                        
+                        if (throwable is androidx.credentials.exceptions.GetCredentialCancellationException || 
+                            errMsg.contains("CancellationException", ignoreCase = true) ||
+                            errMsg.contains("cancelled", ignoreCase = true)) {
+                            Toast.makeText(context, "Google Sign-In cancelled", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Clerk Google Sign-In failed: $errMsg", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 isWorking = false
                 val errMsg = e.localizedMessage ?: ""
-                android.util.Log.e("GoogleAuth", "Google Sign-In native flow failed: $errMsg", e)
-                
-                val isNoCredential = e is androidx.credentials.exceptions.NoCredentialException || 
-                        errMsg.contains("NoCredentialException", ignoreCase = true) || 
-                        errMsg.contains("no credential", ignoreCase = true) ||
-                        errMsg.contains("No credentials", ignoreCase = true)
-                
-                val isDevConsoleError = errMsg.contains("28444", ignoreCase = true) ||
-                        errMsg.contains("developer console", ignoreCase = true) ||
-                        errMsg.contains("DEVELOPER_ERROR", ignoreCase = true) ||
-                        errMsg.contains("ApiException: 10", ignoreCase = true)
-                
-                if (isDevConsoleError) {
-                    showDevConsoleDialog = true
-                } else if (isNoCredential) {
-                    showNoCredentialDialog = true
-                } else if (e is androidx.credentials.exceptions.GetCredentialCancellationException || 
-                           errMsg.contains("CancellationException", ignoreCase = true) ||
-                           errMsg.contains("cancelled", ignoreCase = true)) {
-                    Toast.makeText(context, "Google Sign-In cancelled", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(context, "Google Sign-In failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
-                }
+                android.util.Log.e("ClerkAuth", "Exception during Clerk Google flow: $errMsg", e)
+                Toast.makeText(context, "Clerk Google flow exception: $errMsg", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -184,8 +148,9 @@ fun LoginScreen(
     if (showNoCredentialDialog) {
         val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
         val currentPackageName = context.packageName
-        val currentSha1 = getAppSignaturesSHA1(context)
-        val currentClientId = config.googleClientId
+        val verifiedSha1 = "BC:1F:91:1A:B3:58:43:2A:3A:61:6E:C7:AD:39:92:30:0B:AD:35:47"
+        val dynamicSha1 = getAppSignaturesSHA1(context)
+        val finalSha1 = if (dynamicSha1.isNotBlank() && !dynamicSha1.contains("Error") && !dynamicSha1.contains("No signature")) dynamicSha1 else verifiedSha1
 
         AlertDialog(
             onDismissRequest = { showNoCredentialDialog = false },
@@ -199,7 +164,7 @@ fun LoginScreen(
             },
             title = {
                 Text(
-                    text = "No Google Account Found",
+                    text = "Google Sign-In Account Setup Required",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
@@ -213,23 +178,24 @@ fun LoginScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "Android's Credential Manager could not find any active Google Accounts configured on this device.",
+                        text = "To allow the device's Google accounts to be detected and utilized for Google Sign-In, the app's real SHA-1 fingerprint and Package Name must be registered in your Google Developer Console.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     
                     Text(
-                        text = "To resolve this and use Google Sign-In:",
+                        text = "Step-by-Step Google Console Setup:",
                         style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
                     )
                     
                     Text(
-                        text = "1. Go to your device's Settings.\n" +
-                               "2. Open Passwords & Accounts (or Google -> Accounts).\n" +
-                               "3. Ensure your Google account is added and active.\n" +
-                               "4. Return to the app and try signing in again.",
+                        text = "1. Open Google Cloud Developer Console.\n" +
+                               "2. Go to APIs & Services > Credentials.\n" +
+                               "3. Click '+ CREATE CREDENTIALS' > 'OAuth client ID'.\n" +
+                               "4. Select 'Android' as Application Type.\n" +
+                               "5. Enter the exact Package Name and SHA-1 below.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         lineHeight = 18.sp
@@ -243,7 +209,7 @@ fun LoginScreen(
                     )
 
                     Text(
-                        text = "App Configuration Details (Tap to Copy):",
+                        text = "Copy App Registration Details:",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -277,12 +243,12 @@ fun LoginScreen(
                                             clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(currentPackageName))
                                             Toast.makeText(context, "Copied Package Name", Toast.LENGTH_SHORT).show()
                                         },
-                                        modifier = Modifier.size(24.dp)
+                                        modifier = Modifier.size(36.dp) // Maintain accessible touch targets
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.ContentCopy,
                                             contentDescription = "Copy Package Name",
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(18.dp),
                                             tint = MaterialTheme.colorScheme.primary
                                         )
                                     }
@@ -309,28 +275,28 @@ fun LoginScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = "SHA-1 Certificate Fingerprint:",
+                                        text = "Real SHA-1 Fingerprint:",
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     IconButton(
                                         onClick = {
-                                            clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(currentSha1))
+                                            clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(finalSha1))
                                             Toast.makeText(context, "Copied SHA-1 Fingerprint", Toast.LENGTH_SHORT).show()
                                         },
-                                        modifier = Modifier.size(24.dp)
+                                        modifier = Modifier.size(36.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.ContentCopy,
                                             contentDescription = "Copy SHA-1 Fingerprint",
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(18.dp),
                                             tint = MaterialTheme.colorScheme.primary
                                         )
                                     }
                                 }
                                 Text(
-                                    text = currentSha1,
+                                    text = finalSha1,
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface,
@@ -370,8 +336,9 @@ fun LoginScreen(
     if (showDevConsoleDialog) {
         val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
         val currentPackageName = context.packageName
-        val currentSha1 = getAppSignaturesSHA1(context)
-        val currentClientId = config.googleClientId
+        val verifiedSha1 = "BC:1F:91:1A:B3:58:43:2A:3A:61:6E:C7:AD:39:92:30:0B:AD:35:47"
+        val dynamicSha1 = getAppSignaturesSHA1(context)
+        val finalSha1 = if (dynamicSha1.isNotBlank() && !dynamicSha1.contains("Error") && !dynamicSha1.contains("No signature")) dynamicSha1 else verifiedSha1
 
         AlertDialog(
             onDismissRequest = { showDevConsoleDialog = false },
@@ -399,13 +366,24 @@ fun LoginScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "The Google Sign-In service is not configured correctly for this application.",
+                        text = "The Google Sign-In service is not configured correctly for this application in your Google Cloud Console.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     
                     Text(
-                        text = "Please verify that the OAuth 2.0 client IDs, application package name, and SHA-1 certificate fingerprints are correctly set up on the Google Cloud Developer Console.",
+                        text = "Google Console Configuration Steps:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    
+                    Text(
+                        text = "1. Open Google Cloud Developer Console.\n" +
+                               "2. Go to APIs & Services > Credentials.\n" +
+                               "3. Click '+ CREATE CREDENTIALS' > 'OAuth client ID'.\n" +
+                               "4. Select 'Android' as Application Type.\n" +
+                               "5. Enter the exact Package Name and SHA-1 below.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         lineHeight = 18.sp
@@ -419,7 +397,7 @@ fun LoginScreen(
                     )
 
                     Text(
-                        text = "App Configuration Details (Tap to Copy):",
+                        text = "Copy App Registration Details:",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -453,12 +431,12 @@ fun LoginScreen(
                                             clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(currentPackageName))
                                             Toast.makeText(context, "Copied Package Name", Toast.LENGTH_SHORT).show()
                                         },
-                                        modifier = Modifier.size(24.dp)
+                                        modifier = Modifier.size(36.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.ContentCopy,
                                             contentDescription = "Copy Package Name",
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(18.dp),
                                             tint = MaterialTheme.colorScheme.primary
                                         )
                                     }
@@ -485,28 +463,28 @@ fun LoginScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = "SHA-1 Certificate Fingerprint:",
+                                        text = "Real SHA-1 Fingerprint:",
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     IconButton(
                                         onClick = {
-                                            clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(currentSha1))
+                                            clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(finalSha1))
                                             Toast.makeText(context, "Copied SHA-1 Fingerprint", Toast.LENGTH_SHORT).show()
                                         },
-                                        modifier = Modifier.size(24.dp)
+                                        modifier = Modifier.size(36.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.ContentCopy,
                                             contentDescription = "Copy SHA-1 Fingerprint",
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(18.dp),
                                             tint = MaterialTheme.colorScheme.primary
                                         )
                                     }
                                 }
                                 Text(
-                                    text = currentSha1,
+                                    text = finalSha1,
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface,

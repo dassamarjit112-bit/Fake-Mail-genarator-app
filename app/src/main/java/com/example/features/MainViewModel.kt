@@ -299,6 +299,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun loginWithClerk(
+        clerkUser: com.clerk.user.User,
+        onResult: (Result<UserEntity>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = repository.loginWithClerk(clerkUser)
+            if (result.isSuccess) {
+                syncUserProfile()
+            }
+            onResult(result)
+        }
+    }
+
     fun loginWithSupabaseAccessToken(
         accessToken: String,
         isRegisterOnly: Boolean,

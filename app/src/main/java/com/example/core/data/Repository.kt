@@ -483,6 +483,59 @@ class MailRepository(
         return@withContext Result.failure(Exception("Account not found. Please register a new account first!"))
     }
 
+    suspend fun loginWithClerk(
+        clerkUser: com.clerk.user.User
+    ): Result<UserEntity> = withContext(Dispatchers.IO) {
+        val config = getSupabaseConfig()
+        
+        val emailAddress = clerkUser.emailAddresses.firstOrNull()?.emailAddress ?: ""
+        val username = clerkUser.username ?: emailAddress.substringBefore("@")
+        
+        // Generate a standard timestamp
+        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val timestamp = sdf.format(Date())
+        
+        // Construct UserEntity. We map Clerk's user ID to UserEntity's ID.
+        // We store their email in the deviceToken field as used throughout this application.
+        val finalUser = UserEntity(
+            id = clerkUser.id,
+            deviceToken = emailAddress,
+            username = username,
+            password = "ClerkUserPass123!", // Dummy password for Local Auth fallback if offline
+            isAdmin = false,
+            createdAt = timestamp
+        )
+
+        // Save Clerk authenticated user locally
+        userDao.replaceActiveUser(finalUser)
+
+        // Save/Sync Clerk user to Supabase public users table if Supabase is enabled
+        if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
+            try {
+                val api = com.example.core.network.SupabaseApi.createService(config.url)
+                val response = api.createUser(
+                    user = SupabaseUser.fromEntity(finalUser),
+                    apiKey = config.anonKey,
+                    authHeader = "Bearer ${config.anonKey}",
+                    prefer = "resolution=merge-duplicates,return=representation",
+                    onConflict = "id"
+                )
+                if (response.isSuccessful) {
+                    Log.i("MailRepository", "Successfully synchronized Clerk user to Supabase database public table")
+                } else {
+                    val errorBody = response.errorBody()?.string() ?: ""
+                    Log.e("MailRepository", "Failed to sync Clerk user to Supabase table: ${response.code()} $errorBody")
+                }
+            } catch (e: Exception) {
+                Log.e("MailRepository", "Exception during Clerk user sync to Supabase table", e)
+            }
+        }
+
+        return@withContext Result.success(finalUser)
+    }
+
     suspend fun loginWithGoogleIdToken(
         idToken: String,
         isRegisterOnly: Boolean,
