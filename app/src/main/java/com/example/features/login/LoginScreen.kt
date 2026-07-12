@@ -110,12 +110,50 @@ fun LoginScreen(
 
         isWorking = true
         coroutineScope.launch {
+            var finalResult: androidx.credentials.GetCredentialResponse? = null
+            var lastError: Exception? = null
+
+            // Step 1: Try standard GetGoogleIdOption (with filter false)
             try {
-                val result = credentialManager.getCredential(
+                finalResult = credentialManager.getCredential(
                     context = context,
                     request = request
                 )
-                val credential = result.credential
+            } catch (e: Exception) {
+                lastError = e
+                android.util.Log.d("GoogleAuth", "GetGoogleIdOption failed, checking fallback: ${e.localizedMessage}")
+            }
+
+            // Step 2: Fallback if first attempt failed or returned no result
+            if (finalResult == null) {
+                val errMsg = lastError?.localizedMessage ?: ""
+                val isNoCredential = lastError is androidx.credentials.exceptions.NoCredentialException || 
+                        errMsg.contains("NoCredentialException", ignoreCase = true) || 
+                        errMsg.contains("no credential", ignoreCase = true) ||
+                        errMsg.contains("No credentials", ignoreCase = true)
+
+                if (isNoCredential) {
+                    try {
+                        android.util.Log.d("GoogleAuth", "Triggering GetSignInWithGoogleOption fallback...")
+                        val fallbackOption = com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption.Builder(webClientId).build()
+                        val fallbackRequest = androidx.credentials.GetCredentialRequest.Builder()
+                            .addCredentialOption(fallbackOption)
+                            .build()
+                        
+                        finalResult = credentialManager.getCredential(
+                            context = context,
+                            request = fallbackRequest
+                        )
+                    } catch (fallbackEx: Exception) {
+                        lastError = fallbackEx
+                        android.util.Log.e("GoogleAuth", "Fallback GetSignInWithGoogleOption also failed", fallbackEx)
+                    }
+                }
+            }
+
+            // Step 3: Handle result or show final dialog/error
+            if (finalResult != null) {
+                val credential = finalResult.credential
                 if (credential is androidx.credentials.CustomCredential && 
                     credential.type == com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val googleIdTokenCredential = com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.createFrom(credential.data)
@@ -142,9 +180,9 @@ fun LoginScreen(
                     isWorking = false
                     Toast.makeText(context, "Unsupported credential type", Toast.LENGTH_SHORT).show()
                 }
-            } catch (e: Exception) {
+            } else {
                 isWorking = false
-                android.util.Log.e("GoogleAuth", "Credential Manager failed", e)
+                val e = lastError ?: Exception("Unknown error")
                 val errMsg = e.localizedMessage ?: ""
                 val isNoCredential = e is androidx.credentials.exceptions.NoCredentialException || 
                         errMsg.contains("NoCredentialException", ignoreCase = true) || 
