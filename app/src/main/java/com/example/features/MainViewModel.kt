@@ -299,6 +299,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun loginWithSupabaseAccessToken(
+        accessToken: String,
+        isRegisterOnly: Boolean,
+        isLoginOnly: Boolean,
+        onResult: (Result<UserEntity>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = repository.loginWithSupabaseAccessToken(accessToken, isRegisterOnly, isLoginOnly)
+            if (result.isSuccess) {
+                syncUserProfile()
+            }
+            onResult(result)
+        }
+    }
+
     fun resetPassword(
         email: String,
         otpCode: String,

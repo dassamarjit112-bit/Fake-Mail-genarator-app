@@ -2,9 +2,14 @@ package com.example.features.login
 
 import android.widget.Toast
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -21,12 +26,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -36,6 +43,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.R
 import com.example.core.utils.AppSoundPlayer
 import com.example.features.MainViewModel
 import kotlinx.coroutines.delay
@@ -70,6 +81,8 @@ fun LoginScreen(
     var isPasswordVisible by remember { mutableStateOf(false) }
     var isOtpSent by remember { mutableStateOf(false) }
     var isWorking by remember { mutableStateOf(false) }
+    var showGoogleWebView by remember { mutableStateOf(false) }
+    var isWebViewRegister by remember { mutableStateOf(false) }
 
     // Resend OTP countdown timer
     var countdownTime by remember { mutableStateOf(0) }
@@ -197,18 +210,60 @@ fun LoginScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "If you are running in a simulator or development sandbox without Google Play Services accounts, please sign in using the fully-supported Email & OTP verification flow.",
+                        text = "Or, bypass this entirely and sign in via our secure, high-compatibility in-app web browser login instead!",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
                         lineHeight = 16.sp
                     )
                 }
             },
             confirmButton = {
+                Button(
+                    onClick = {
+                        showNoCredentialDialog = false
+                        isWebViewRegister = (screenMode == "register")
+                        showGoogleWebView = true
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary
+                    )
+                ) {
+                    Text("Use Web Sign-In Fallback", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
                 TextButton(
                     onClick = { showNoCredentialDialog = false }
                 ) {
-                    Text("Got It", fontWeight = FontWeight.Bold)
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        )
+    }
+
+    if (showGoogleWebView) {
+        GoogleWebViewDialog(
+            supabaseUrl = config.url,
+            onDismiss = { showGoogleWebView = false },
+            onTokenReceived = { token ->
+                isWorking = true
+                viewModel.loginWithSupabaseAccessToken(
+                    accessToken = token,
+                    isRegisterOnly = isWebViewRegister,
+                    isLoginOnly = !isWebViewRegister
+                ) { authResult ->
+                    isWorking = false
+                    authResult.fold(
+                        onSuccess = { user ->
+                            AppSoundPlayer.playSuccess()
+                            Toast.makeText(context, "Welcome back, ${user.username}!", Toast.LENGTH_LONG).show()
+                        },
+                        onFailure = { err ->
+                            AppSoundPlayer.playDelete()
+                            Toast.makeText(context, "Google Auth Failed: ${err.localizedMessage}", Toast.LENGTH_LONG).show()
+                        }
+                    )
                 }
             }
         )
@@ -571,33 +626,56 @@ fun LoginScreen(
 
                                     Spacer(modifier = Modifier.height(16.dp))
 
-                                    OutlinedButton(
+                                    val googleInteractionSource = remember { MutableInteractionSource() }
+                                    val isGooglePressed by googleInteractionSource.collectIsPressedAsState()
+                                    val googleScale by animateFloatAsState(
+                                        targetValue = if (isGooglePressed) 0.96f else 1f,
+                                        animationSpec = tween(durationMillis = 100),
+                                        label = "GoogleScale"
+                                    )
+
+                                    Surface(
                                         onClick = { triggerGoogleAuth(isRegister = false) },
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(52.dp)
+                                            .height(54.dp)
+                                            .scale(googleScale)
+                                            .border(
+                                                width = 1.5.dp,
+                                                brush = Brush.linearGradient(
+                                                    colors = listOf(
+                                                        Color(0xFF4285F4),
+                                                        Color(0xFFEA4335),
+                                                        Color(0xFFFBBC05),
+                                                        Color(0xFF34A853)
+                                                    )
+                                                ),
+                                                shape = RoundedCornerShape(16.dp)
+                                            )
                                             .testTag("google_login_button"),
                                         shape = RoundedCornerShape(16.dp),
-                                        enabled = !isWorking,
-                                        colors = ButtonDefaults.outlinedButtonColors(
-                                            contentColor = MaterialTheme.colorScheme.onSurface
-                                        )
+                                        color = MaterialTheme.colorScheme.surface,
+                                        tonalElevation = 2.dp,
+                                        shadowElevation = if (isGooglePressed) 1.dp else 4.dp,
+                                        interactionSource = googleInteractionSource,
+                                        enabled = !isWorking
                                     ) {
                                         Row(
+                                            modifier = Modifier.fillMaxSize(),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.Center
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.AccountCircle,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(20.dp),
-                                                tint = MaterialTheme.colorScheme.primary
+                                            Image(
+                                                painter = painterResource(id = R.drawable.ic_google_logo),
+                                                contentDescription = "Google Logo",
+                                                modifier = Modifier.size(24.dp)
                                             )
-                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Spacer(modifier = Modifier.width(12.dp))
                                             Text(
-                                                "Sign In with Google",
+                                                text = "Sign In with Google",
                                                 fontWeight = FontWeight.Bold,
-                                                style = MaterialTheme.typography.titleMedium
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
                                             )
                                         }
                                     }
@@ -704,33 +782,56 @@ fun LoginScreen(
 
                                         Spacer(modifier = Modifier.height(16.dp))
 
-                                        OutlinedButton(
+                                        val googleRegInteractionSource = remember { MutableInteractionSource() }
+                                        val isGoogleRegPressed by googleRegInteractionSource.collectIsPressedAsState()
+                                        val googleRegScale by animateFloatAsState(
+                                            targetValue = if (isGoogleRegPressed) 0.96f else 1f,
+                                            animationSpec = tween(durationMillis = 100),
+                                            label = "GoogleRegScale"
+                                        )
+
+                                        Surface(
                                             onClick = { triggerGoogleAuth(isRegister = true) },
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(52.dp)
+                                                .height(54.dp)
+                                                .scale(googleRegScale)
+                                                .border(
+                                                    width = 1.5.dp,
+                                                    brush = Brush.linearGradient(
+                                                        colors = listOf(
+                                                            Color(0xFF4285F4),
+                                                            Color(0xFFEA4335),
+                                                            Color(0xFFFBBC05),
+                                                            Color(0xFF34A853)
+                                                        )
+                                                    ),
+                                                    shape = RoundedCornerShape(16.dp)
+                                                )
                                                 .testTag("google_register_button"),
                                             shape = RoundedCornerShape(16.dp),
-                                            enabled = !isWorking,
-                                            colors = ButtonDefaults.outlinedButtonColors(
-                                                contentColor = MaterialTheme.colorScheme.onSurface
-                                            )
+                                            color = MaterialTheme.colorScheme.surface,
+                                            tonalElevation = 2.dp,
+                                            shadowElevation = if (isGoogleRegPressed) 1.dp else 4.dp,
+                                            interactionSource = googleRegInteractionSource,
+                                            enabled = !isWorking
                                         ) {
                                             Row(
+                                                modifier = Modifier.fillMaxSize(),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.Center
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.AccountCircle,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(20.dp),
-                                                    tint = MaterialTheme.colorScheme.primary
+                                                Image(
+                                                    painter = painterResource(id = R.drawable.ic_google_logo),
+                                                    contentDescription = "Google Logo",
+                                                    modifier = Modifier.size(24.dp)
                                                 )
-                                                Spacer(modifier = Modifier.width(10.dp))
+                                                Spacer(modifier = Modifier.width(12.dp))
                                                 Text(
-                                                    "Sign Up with Google",
+                                                    text = "Sign Up with Google",
                                                     fontWeight = FontWeight.Bold,
-                                                    style = MaterialTheme.typography.titleMedium
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface
                                                 )
                                             }
                                         }
@@ -1200,3 +1301,124 @@ private fun getFriendlyErrorMessage(rawError: String?): String {
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GoogleWebViewDialog(
+    supabaseUrl: String,
+    onDismiss: () -> Unit,
+    onTokenReceived: (String) -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false
+        )
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            Scaffold(
+                topBar = {
+                    TopAppBar(
+                        title = { Text("Sign In with Google", fontWeight = FontWeight.Bold) },
+                        navigationIcon = {
+                            IconButton(onClick = onDismiss) {
+                                Icon(imageVector = Icons.Default.Close, contentDescription = "Close")
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            titleContentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    )
+                }
+            ) { paddingValues ->
+                var isLoading by remember { mutableStateOf(true) }
+                
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(paddingValues),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AndroidView(
+                        factory = { context ->
+                            android.webkit.WebView(context).apply {
+                                settings.apply {
+                                    javaScriptEnabled = true
+                                    domStorageEnabled = true
+                                    useWideViewPort = true
+                                    loadWithOverviewMode = true
+                                    // Set clean mobile user agent so Google login pages don't block OAuth webviews
+                                    userAgentString = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Mobile Safari/537.36"
+                                }
+                                
+                                webViewClient = object : android.webkit.WebViewClient() {
+                                    override fun onPageStarted(view: android.webkit.WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                                        super.onPageStarted(view, url, favicon)
+                                        isLoading = true
+                                    }
+                                    
+                                    override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                                        super.onPageFinished(view, url)
+                                        isLoading = false
+                                        
+                                        url?.let { currentUrl ->
+                                            if (currentUrl.contains("access_token=")) {
+                                                val fragment = currentUrl.substringAfter("#", "")
+                                                if (fragment.isNotBlank()) {
+                                                    val params = fragment.split("&").associate {
+                                                        val parts = it.split("=")
+                                                        if (parts.size >= 2) parts[0] to parts[1] else "" to ""
+                                                    }
+                                                    val token = params["access_token"]
+                                                    if (!token.isNullOrBlank()) {
+                                                        onTokenReceived(token)
+                                                        onDismiss()
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    
+                                    override fun shouldOverrideUrlLoading(view: android.webkit.WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+                                        val requestUrl = request?.url?.toString() ?: ""
+                                        if (requestUrl.contains("access_token=")) {
+                                            val fragment = requestUrl.substringAfter("#", "")
+                                            if (fragment.isNotBlank()) {
+                                                val params = fragment.split("&").associate {
+                                                    val parts = it.split("=")
+                                                    if (parts.size >= 2) parts[0] to parts[1] else "" to ""
+                                                }
+                                                val token = params["access_token"]
+                                                if (!token.isNullOrBlank()) {
+                                                    onTokenReceived(token)
+                                                    onDismiss()
+                                                    return true
+                                                }
+                                            }
+                                        }
+                                        return false
+                                    }
+                                }
+                                
+                                val authUrl = "${if (supabaseUrl.endsWith("/")) supabaseUrl else "$supabaseUrl/"}auth/v1/authorize?provider=google"
+                                loadUrl(authUrl)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    
+                    if (isLoading) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        }
+    }
+}
+

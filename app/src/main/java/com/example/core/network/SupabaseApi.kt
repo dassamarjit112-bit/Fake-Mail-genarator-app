@@ -226,6 +226,12 @@ interface SupabaseApi {
         @Header("Authorization") authHeader: String
     ): retrofit2.Response<Unit>
 
+    @GET("auth/v1/user")
+    suspend fun getCurrentUser(
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") authHeader: String
+    ): retrofit2.Response<SupabaseAuthUser>
+
     companion object {
         fun createService(baseUrl: String): SupabaseApi {
             val cleanUrl = if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"
