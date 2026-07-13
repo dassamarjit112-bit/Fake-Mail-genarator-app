@@ -83,8 +83,6 @@ fun LoginScreen(
     var isWorking by remember { mutableStateOf(false) }
     var showGoogleWebView by remember { mutableStateOf(false) }
     var isWebViewRegister by remember { mutableStateOf(false) }
-    var showGoogleRedirectHelperDialog by remember { mutableStateOf(false) }
-    var manualRedirectUrl by remember { mutableStateOf("") }
 
     // Resend OTP countdown timer
     var countdownTime by remember { mutableStateOf(0) }
@@ -93,35 +91,9 @@ fun LoginScreen(
 
     val config by viewModel.supabaseConfig.collectAsState()
 
-    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
-    val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
-
-    DisposableEffect(lifecycleOwner) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                if (showGoogleRedirectHelperDialog) {
-                    try {
-                        val clipText = clipboardManager.getText()?.text ?: ""
-                        if (clipText.isNotBlank() && clipText.contains("access_token=") && (clipText.contains("localhost") || clipText.contains("supabase-mail"))) {
-                            manualRedirectUrl = clipText
-                            Toast.makeText(context, "Redirect URL detected from clipboard!", Toast.LENGTH_SHORT).show()
-                        }
-                    } catch (e: Exception) {
-                        // Ignore clipboard errors
-                    }
-                }
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
-    }
-
     LaunchedEffect(Unit) {
         viewModel.oauthResultFlow.collect { result ->
             isWorking = false
-            showGoogleRedirectHelperDialog = false
             result.fold(
                 onSuccess = { user ->
                     AppSoundPlayer.playSuccess()
@@ -201,17 +173,15 @@ fun LoginScreen(
                     
                     viewModel.setOAuthIsRegister(isRegister)
                     val authUrl = "${if (config.url.endsWith("/")) config.url else "${config.url}/"}auth/v1/authorize?provider=google&redirect_to=supabase-mail://callback"
-                    manualRedirectUrl = ""
-                    showGoogleRedirectHelperDialog = true
                     try {
                         val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(authUrl)).apply {
                             addCategory(android.content.Intent.CATEGORY_BROWSABLE)
                             addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
                         context.startActivity(intent)
+                        isWorking = false
                     } catch (browserError: Exception) {
                         isWorking = false
-                        showGoogleRedirectHelperDialog = false
                         Toast.makeText(context, "Failed to open browser fallback: ${browserError.localizedMessage}", Toast.LENGTH_LONG).show()
                     }
                 }
@@ -219,168 +189,7 @@ fun LoginScreen(
         }
     }
 
-    if (showGoogleRedirectHelperDialog) {
-        AlertDialog(
-            onDismissRequest = {
-                showGoogleRedirectHelperDialog = false
-                isWorking = false
-            },
-            icon = {
-                Icon(
-                    imageVector = Icons.Default.Launch,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(36.dp)
-                )
-            },
-            title = {
-                Text(
-                    text = "Google Sign-In Active",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
-            },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "We have opened Google in your browser so you can select your account securely.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "How to finish login:",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                            Text(
-                                text = "1. Choose your account in the browser.\n" +
-                                       "2. If it stops on 'localhost' or says 'site can't be reached', copy the URL from Chrome's address bar.\n" +
-                                       "3. Return here, paste the URL below (or it may auto-paste), and click Complete.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                lineHeight = 16.sp
-                            )
-                        }
-                    }
-                    
-                    OutlinedTextField(
-                        value = manualRedirectUrl,
-                        onValueChange = { manualRedirectUrl = it },
-                        label = { Text("Paste Redirect URL here") },
-                        placeholder = { Text("http://localhost:3000/#access_token=...") },
-                        singleLine = false,
-                        maxLines = 4,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                        trailingIcon = {
-                            if (manualRedirectUrl.isNotBlank()) {
-                                IconButton(onClick = { manualRedirectUrl = "" }) {
-                                    Icon(imageVector = Icons.Default.Clear, contentDescription = "Clear")
-                                }
-                            }
-                        }
-                    )
 
-                    Button(
-                        onClick = {
-                            try {
-                                val clipboardText = clipboardManager.getText()?.text ?: ""
-                                if (clipboardText.isNotBlank() && clipboardText.contains("access_token=")) {
-                                    manualRedirectUrl = clipboardText
-                                    Toast.makeText(context, "URL pasted from clipboard!", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    Toast.makeText(context, "No login URL found in clipboard", Toast.LENGTH_SHORT).show()
-                                }
-                            } catch (e: Exception) {
-                                Toast.makeText(context, "Failed to read clipboard", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(imageVector = Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Get from Clipboard", fontWeight = FontWeight.Bold)
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val url = manualRedirectUrl.trim()
-                        if (url.isBlank()) {
-                            Toast.makeText(context, "Please paste the redirect URL first", Toast.LENGTH_SHORT).show()
-                            return@Button
-                        }
-                        
-                        // Parse access token
-                        var accessToken = ""
-                        val fragment = url.substringAfter("#", "")
-                        if (fragment.isNotBlank()) {
-                            val params = fragment.split("&").associate {
-                                val parts = it.split("=")
-                                if (parts.size >= 2) parts[0] to parts[1] else "" to ""
-                            }
-                            accessToken = params["access_token"] ?: ""
-                        }
-                        
-                        if (accessToken.isBlank() && url.contains("access_token=")) {
-                            // Try parsing query param
-                            val queryParams = url.substringAfter("?", "")
-                            if (queryParams.isNotBlank()) {
-                                val params = queryParams.split("&").associate {
-                                    val parts = it.split("=")
-                                    if (parts.size >= 2) parts[0] to parts[1] else "" to ""
-                                }
-                                accessToken = params["access_token"] ?: ""
-                            }
-                        }
-                        
-                        if (accessToken.isNotBlank()) {
-                            isWorking = true
-                            viewModel.handleOAuthAccessToken(accessToken)
-                        } else {
-                            Toast.makeText(context, "Invalid redirect URL format. Could not find access_token.", Toast.LENGTH_LONG).show()
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("Complete Sign-In", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showGoogleRedirectHelperDialog = false
-                        isWorking = false
-                    }
-                ) {
-                    Text("Cancel", fontWeight = FontWeight.SemiBold)
-                }
-            }
-        )
-    }
 
     if (showNoCredentialDialog) {
         val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
