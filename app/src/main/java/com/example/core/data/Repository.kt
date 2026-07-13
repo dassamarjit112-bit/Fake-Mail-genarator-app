@@ -601,14 +601,7 @@ class MailRepository(
                         }
                     }
 
-                    if (isRegisterOnly && matchedUser != null) {
-                        return@withContext Result.failure(Exception("This Google account is already registered! Please use the Login screen to log in."))
-                    }
-
-                    if (isLoginOnly && matchedUser == null) {
-                        return@withContext Result.failure(Exception("This Google account is not registered yet! Please use the Registration screen to sign up."))
-                    }
-
+                    // Auto-login or auto-register seamlessly without restrictive errors
                     val finalUser = matchedUser ?: UserEntity(
                         id = authUser.id,
                         deviceToken = resolvedEmail,
@@ -707,14 +700,7 @@ class MailRepository(
                         }
                     }
 
-                    if (isRegisterOnly && matchedUser != null) {
-                        return@withContext Result.failure(Exception("This Google account is already registered! Please use the Login screen to log in."))
-                    }
-
-                    if (isLoginOnly && matchedUser == null) {
-                        return@withContext Result.failure(Exception("This Google account is not registered yet! Please use the Registration screen to sign up."))
-                    }
-
+                    // Auto-login or auto-register seamlessly without restrictive errors
                     val finalUser = matchedUser ?: UserEntity(
                         id = authUser.id,
                         deviceToken = resolvedEmail,
