@@ -92,21 +92,17 @@ fun LoginScreen(
     val config by viewModel.supabaseConfig.collectAsState()
 
     fun triggerGoogleAuth(isRegister: Boolean) {
-        val webClientId = "1069473525766-41ph37euchuq5accjc0j5pd6jebu2lam.apps.googleusercontent.com"
+        val webClientId = if (config.googleClientId.isNotBlank()) config.googleClientId else "1069473525766-41ph37euchuq5accjc0j5pd6jebu2lam.apps.googleusercontent.com"
         val credentialManager = androidx.credentials.CredentialManager.create(context)
         
         val googleIdOption = com.google.android.libraries.identity.googleid.GetGoogleIdOption.Builder()
             .setFilterByAuthorizedAccounts(false)
             .setServerClientId(webClientId)
-            .setAutoSelectEnabled(false)
-            .build()
-
-        val signInOption = com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption.Builder(webClientId)
+            .setAutoSelectEnabled(true)
             .build()
 
         val request = androidx.credentials.GetCredentialRequest.Builder()
             .addCredentialOption(googleIdOption)
-            .addCredentialOption(signInOption)
             .build()
 
         isWorking = true
@@ -160,16 +156,16 @@ fun LoginScreen(
                         errMsg.contains("DEVELOPER_ERROR", ignoreCase = true) ||
                         errMsg.contains("ApiException: 10", ignoreCase = true)
                 
-                if (isDevConsoleError) {
-                    showDevConsoleDialog = true
-                } else if (isNoCredential) {
-                    showNoCredentialDialog = true
-                } else if (e is androidx.credentials.exceptions.GetCredentialCancellationException || 
-                           errMsg.contains("CancellationException", ignoreCase = true) || 
-                           errMsg.contains("cancelled", ignoreCase = true)) {
+                if (e is androidx.credentials.exceptions.GetCredentialCancellationException || 
+                    errMsg.contains("CancellationException", ignoreCase = true) || 
+                    errMsg.contains("cancelled", ignoreCase = true)) {
                     Toast.makeText(context, "Google Sign-In cancelled", Toast.LENGTH_SHORT).show()
                 } else {
-                    Toast.makeText(context, "Google Sign-In failed: $errMsg", Toast.LENGTH_LONG).show()
+                    // Automatically transition to Google Web Sign-In Fallback seamlessly
+                    android.util.Log.i("GoogleAuth", "Transitioning to Google Web Sign-In fallback...")
+                    Toast.makeText(context, "Opening Google Web Sign-In...", Toast.LENGTH_LONG).show()
+                    isWebViewRegister = isRegister
+                    showGoogleWebView = true
                 }
             }
         }
