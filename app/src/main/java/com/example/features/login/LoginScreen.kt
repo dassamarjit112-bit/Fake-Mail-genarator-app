@@ -651,47 +651,21 @@ fun LoginScreen(
             )
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
-        // Upper Theme Switcher (Corner)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            contentAlignment = Alignment.TopEnd
-        ) {
-            val isDark by viewModel.isDarkMode.collectAsState()
-            IconButton(
-                onClick = {
-                    AppSoundPlayer.playTap()
-                    viewModel.toggleDarkMode()
-                },
-                modifier = Modifier
-                    .size(44.dp)
-                    .background(MaterialTheme.colorScheme.surface, CircleShape)
-                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.12f), CircleShape)
-            ) {
-                Icon(
-                    imageVector = if (isDark) Icons.Default.LightMode else Icons.Default.DarkMode,
-                    contentDescription = "Toggle Dark Mode",
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
-        }
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(24.dp),
+                .padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Spacer(modifier = Modifier.height(30.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             // Brand/Logo Header
             Box(
                 modifier = Modifier
-                    .size(88.dp)
-                    .clip(RoundedCornerShape(26.dp))
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(20.dp))
                     .background(
                         Brush.linearGradient(
                             colors = listOf(
@@ -700,18 +674,18 @@ fun LoginScreen(
                             )
                         )
                     )
-                    .border(2.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.2f), RoundedCornerShape(26.dp)),
+                    .border(2.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.2f), RoundedCornerShape(20.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Outlined.MailOutline,
                     contentDescription = "App Logo",
                     tint = Color.White,
-                    modifier = Modifier.size(44.dp)
+                    modifier = Modifier.size(32.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             // Header titles with AnimatedContent for seamless premium transitions
             AnimatedContent(
@@ -775,14 +749,14 @@ fun LoginScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(30.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Dynamic Card Block with thick premium glassmorphic border
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .animateContentSize(),
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surface
                 ),
@@ -794,10 +768,10 @@ fun LoginScreen(
                         .border(
                             1.dp,
                             MaterialTheme.colorScheme.outline.copy(alpha = 0.15f),
-                            RoundedCornerShape(28.dp)
+                            RoundedCornerShape(24.dp)
                         )
-                        .padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     AnimatedContent(
                         targetState = screenMode,
@@ -806,7 +780,7 @@ fun LoginScreen(
                         },
                         label = "FormTransition"
                     ) { mode ->
-                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             when (mode) {
                                 "login" -> {
                                     // EMAIL / USERNAME
@@ -912,7 +886,7 @@ fun LoginScreen(
                                         },
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(52.dp)
+                                            .height(48.dp)
                                             .testTag("login_button"),
                                         shape = RoundedCornerShape(16.dp),
                                         enabled = !isWorking
@@ -961,7 +935,7 @@ fun LoginScreen(
                                         onClick = { triggerGoogleAuth(isRegister = false) },
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(54.dp)
+                                            .height(48.dp)
                                             .scale(googleScale)
                                             .border(
                                                 width = 1.5.dp,
@@ -1068,7 +1042,7 @@ fun LoginScreen(
                                             onClick = { triggerSendOtp(registerEmail) },
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(52.dp)
+                                                .height(48.dp)
                                                 .testTag("send_code_button"),
                                             shape = RoundedCornerShape(16.dp),
                                             enabled = registerEmail.isNotBlank() && registerUsername.isNotBlank() && !isWorking
@@ -1117,7 +1091,7 @@ fun LoginScreen(
                                             onClick = { triggerGoogleAuth(isRegister = true) },
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(54.dp)
+                                                .height(48.dp)
                                                 .scale(googleRegScale)
                                                 .border(
                                                     width = 1.5.dp,
@@ -1282,7 +1256,7 @@ fun LoginScreen(
                                             },
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(52.dp)
+                                                .height(48.dp)
                                                 .testTag("submit_register_button"),
                                             shape = RoundedCornerShape(16.dp),
                                             enabled = !isWorking
@@ -1352,7 +1326,7 @@ fun LoginScreen(
                                             },
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(52.dp)
+                                                .height(48.dp)
                                                 .testTag("send_forgot_otp_button"),
                                             shape = RoundedCornerShape(16.dp),
                                             enabled = !isWorking
@@ -1450,7 +1424,7 @@ fun LoginScreen(
                                             },
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(52.dp)
+                                                .height(48.dp)
                                                 .testTag("reset_password_button"),
                                             shape = RoundedCornerShape(16.dp),
                                             enabled = !isWorking
@@ -1489,7 +1463,7 @@ fun LoginScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             // Lower Navigation Links
             AnimatedContent(
@@ -1571,7 +1545,33 @@ fun LoginScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(40.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+
+        // Upper Theme Switcher (Corner) - Placed after Column to draw on top of it and remain fully clickable
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            contentAlignment = Alignment.TopEnd
+        ) {
+            val isDark by viewModel.isDarkMode.collectAsState()
+            IconButton(
+                onClick = {
+                    AppSoundPlayer.playTap()
+                    viewModel.toggleDarkMode()
+                },
+                modifier = Modifier
+                    .size(44.dp)
+                    .background(MaterialTheme.colorScheme.surface, CircleShape)
+                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.12f), CircleShape)
+            ) {
+                Icon(
+                    imageVector = if (isDark) Icons.Default.LightMode else Icons.Default.DarkMode,
+                    contentDescription = "Toggle Dark Mode",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
         }
     }
 }
