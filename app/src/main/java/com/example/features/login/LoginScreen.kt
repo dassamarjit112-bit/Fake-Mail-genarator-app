@@ -92,55 +92,85 @@ fun LoginScreen(
     val config by viewModel.supabaseConfig.collectAsState()
 
     fun triggerGoogleAuth(isRegister: Boolean) {
+        val webClientId = "1069473525766-41ph37euchuq5accjc0j5pd6jebu2lam.apps.googleusercontent.com"
+        val credentialManager = androidx.credentials.CredentialManager.create(context)
+        
+        val googleIdOption = com.google.android.libraries.identity.googleid.GetGoogleIdOption.Builder()
+            .setFilterByAuthorizedAccounts(false)
+            .setServerClientId(webClientId)
+            .setAutoSelectEnabled(false)
+            .build()
+
+        val signInOption = com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption.Builder(webClientId)
+            .build()
+
+        val request = androidx.credentials.GetCredentialRequest.Builder()
+            .addCredentialOption(googleIdOption)
+            .addCredentialOption(signInOption)
+            .build()
+
         isWorking = true
         coroutineScope.launch {
             try {
-                android.util.Log.i("ClerkAuth", "Starting Clerk Google Sign-In flow...")
-                val result = com.clerk.signin.SignIn.Companion.authenticateWithGoogle()
+                android.util.Log.i("GoogleAuth", "Starting native Google Sign-In flow with ID: $webClientId")
+                val result = credentialManager.getCredential(
+                    context = context,
+                    request = request
+                )
                 
-                when (result) {
-                    is com.clerk.network.serialization.ClerkResult.Success -> {
-                        val clerkUser = com.clerk.Clerk.user
-                        if (clerkUser != null) {
-                            android.util.Log.i("ClerkAuth", "Clerk Sign-In Success! Clerk User ID: ${clerkUser.id}")
-                            viewModel.loginWithClerk(clerkUser) { authResult ->
-                                isWorking = false
-                                authResult.fold(
-                                    onSuccess = { user ->
-                                        AppSoundPlayer.playSuccess()
-                                        Toast.makeText(context, "Welcome, ${user.username} (via Clerk)!", Toast.LENGTH_LONG).show()
-                                    },
-                                    onFailure = { err ->
-                                        AppSoundPlayer.playDelete()
-                                        Toast.makeText(context, "Supabase Sync Failed: ${err.localizedMessage}", Toast.LENGTH_LONG).show()
-                                    }
-                                )
-                            }
-                        } else {
-                            isWorking = false
-                            Toast.makeText(context, "Clerk login succeeded but active user is null.", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                    is com.clerk.network.serialization.ClerkResult.Failure -> {
+                val credential = result.credential
+                if (credential is androidx.credentials.CustomCredential && 
+                    credential.type == com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                    val googleIdTokenCredential = com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.createFrom(credential.data)
+                    val idToken = googleIdTokenCredential.idToken
+                    
+                    viewModel.loginWithGoogleIdToken(
+                        idToken = idToken,
+                        isRegisterOnly = isRegister,
+                        isLoginOnly = !isRegister
+                    ) { authResult ->
                         isWorking = false
-                        val throwable = result.throwable
-                        val errMsg = throwable?.localizedMessage ?: result.error?.toString() ?: "Unknown Clerk error"
-                        android.util.Log.e("ClerkAuth", "Clerk Google Sign-In failed: $errMsg", throwable)
-                        
-                        if (throwable is androidx.credentials.exceptions.GetCredentialCancellationException || 
-                            errMsg.contains("CancellationException", ignoreCase = true) ||
-                            errMsg.contains("cancelled", ignoreCase = true)) {
-                            Toast.makeText(context, "Google Sign-In cancelled", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(context, "Clerk Google Sign-In failed: $errMsg", Toast.LENGTH_LONG).show()
-                        }
+                        authResult.fold(
+                            onSuccess = { user ->
+                                AppSoundPlayer.playSuccess()
+                                Toast.makeText(context, "Welcome back, ${user.username}!", Toast.LENGTH_LONG).show()
+                            },
+                            onFailure = { err ->
+                                AppSoundPlayer.playDelete()
+                                Toast.makeText(context, "Google Auth Failed: ${err.localizedMessage}", Toast.LENGTH_LONG).show()
+                            }
+                        )
                     }
+                } else {
+                    isWorking = false
+                    Toast.makeText(context, "Unsupported credential type: ${credential.type}", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
                 isWorking = false
                 val errMsg = e.localizedMessage ?: ""
-                android.util.Log.e("ClerkAuth", "Exception during Clerk Google flow: $errMsg", e)
-                Toast.makeText(context, "Clerk Google flow exception: $errMsg", Toast.LENGTH_LONG).show()
+                android.util.Log.e("GoogleAuth", "Google Sign-In native flow failed: $errMsg", e)
+                
+                val isNoCredential = e is androidx.credentials.exceptions.NoCredentialException || 
+                        errMsg.contains("NoCredentialException", ignoreCase = true) || 
+                        errMsg.contains("no credential", ignoreCase = true) ||
+                        errMsg.contains("No credentials", ignoreCase = true)
+                
+                val isDevConsoleError = errMsg.contains("28444", ignoreCase = true) ||
+                        errMsg.contains("developer console", ignoreCase = true) ||
+                        errMsg.contains("DEVELOPER_ERROR", ignoreCase = true) ||
+                        errMsg.contains("ApiException: 10", ignoreCase = true)
+                
+                if (isDevConsoleError) {
+                    showDevConsoleDialog = true
+                } else if (isNoCredential) {
+                    showNoCredentialDialog = true
+                } else if (e is androidx.credentials.exceptions.GetCredentialCancellationException || 
+                           errMsg.contains("CancellationException", ignoreCase = true) || 
+                           errMsg.contains("cancelled", ignoreCase = true)) {
+                    Toast.makeText(context, "Google Sign-In cancelled", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Google Sign-In failed: $errMsg", Toast.LENGTH_LONG).show()
+                }
             }
         }
     }

@@ -9,7 +9,6 @@ import android.util.Log
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
-import com.clerk.Clerk
 import com.example.core.utils.EmailPollingWorker
 import java.util.concurrent.TimeUnit
 
@@ -18,17 +17,6 @@ class MailApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         Log.i("MailApplication", "Application onCreate: Initializing notification channels and WorkManager...")
-        
-        // Initialize Clerk SDK
-        try {
-            Clerk.initialize(
-                this,
-                publishableKey = "pk_test_cGxlYXNpbmctcGhvZW5peC0xOS5jbGVyay5hY2NvdW50cy5kZXYk"
-            )
-            Log.i("MailApplication", "Clerk SDK initialized successfully.")
-        } catch (e: Exception) {
-            Log.e("MailApplication", "Failed to initialize Clerk: ${e.localizedMessage}")
-        }
         
         createNotificationChannel()
         scheduleBackgroundPolling()
