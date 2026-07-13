@@ -43,6 +43,14 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="supabase-mail" android:host="callback" />
             </intent-filter>
+
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" android:host="localhost" android:port="3000" />
+                <data android:scheme="https" android:host="localhost" android:port="3000" />
+            </intent-filter>
         </activity>
     </application>
 

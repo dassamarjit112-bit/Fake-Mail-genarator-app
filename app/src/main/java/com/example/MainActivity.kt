@@ -60,7 +60,9 @@ class MainActivity : ComponentActivity() {
     private fun handleDeepLink(intent: Intent?) {
         val uri = intent?.data ?: return
         android.util.Log.i("MainActivity", "Received deep link: $uri")
-        if (uri.scheme == "supabase-mail" && uri.host == "callback") {
+        val isSupabaseScheme = uri.scheme == "supabase-mail" && uri.host == "callback"
+        val isLocalhostScheme = (uri.scheme == "http" || uri.scheme == "https") && uri.host == "localhost" && uri.port == 3000
+        if (isSupabaseScheme || isLocalhostScheme) {
             // Check fragment first (standard OAuth format: #access_token=...)
             val fragment = uri.fragment
             var accessToken = ""
