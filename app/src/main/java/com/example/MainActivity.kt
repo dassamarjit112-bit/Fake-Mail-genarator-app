@@ -27,6 +27,7 @@ class MainActivity : ComponentActivity() {
         intent?.getStringExtra("EXTRA_INBOX_ID")?.let { inboxId ->
             viewModel.handleNotificationIntent(inboxId)
         }
+        handleDeepLink(intent)
 
         // Dynamic notification permission check on entering the app (for Android 13+ / API 33+)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -52,6 +53,35 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         intent.getStringExtra("EXTRA_INBOX_ID")?.let { inboxId ->
             viewModel.handleNotificationIntent(inboxId)
+        }
+        handleDeepLink(intent)
+    }
+
+    private fun handleDeepLink(intent: Intent?) {
+        val uri = intent?.data ?: return
+        android.util.Log.i("MainActivity", "Received deep link: $uri")
+        if (uri.scheme == "supabase-mail" && uri.host == "callback") {
+            // Check fragment first (standard OAuth format: #access_token=...)
+            val fragment = uri.fragment
+            var accessToken = ""
+            if (!fragment.isNullOrBlank()) {
+                val params = fragment.split("&").associate {
+                    val parts = it.split("=")
+                    if (parts.size >= 2) parts[0] to parts[1] else "" to ""
+                }
+                accessToken = params["access_token"] ?: ""
+            }
+            // Fallback to query parameters
+            if (accessToken.isBlank()) {
+                accessToken = uri.getQueryParameter("access_token") ?: ""
+            }
+
+            if (accessToken.isNotBlank()) {
+                android.util.Log.i("MainActivity", "Deep link parsed access token successfully!")
+                viewModel.handleOAuthAccessToken(accessToken)
+            } else {
+                android.util.Log.e("MainActivity", "Deep link did not contain an access_token")
+            }
         }
     }
 }

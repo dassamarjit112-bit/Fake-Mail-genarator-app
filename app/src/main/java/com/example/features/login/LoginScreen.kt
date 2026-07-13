@@ -91,83 +91,36 @@ fun LoginScreen(
 
     val config by viewModel.supabaseConfig.collectAsState()
 
+    LaunchedEffect(Unit) {
+        viewModel.oauthResultFlow.collect { result ->
+            isWorking = false
+            result.fold(
+                onSuccess = { user ->
+                    AppSoundPlayer.playSuccess()
+                    Toast.makeText(context, "Welcome back, ${user.username}!", Toast.LENGTH_LONG).show()
+                },
+                onFailure = { err ->
+                    AppSoundPlayer.playDelete()
+                    Toast.makeText(context, "Google Auth Failed: ${err.localizedMessage}", Toast.LENGTH_LONG).show()
+                }
+            )
+        }
+    }
+
     fun triggerGoogleAuth(isRegister: Boolean) {
-        val webClientId = if (config.googleClientId.isNotBlank()) config.googleClientId else "1069473525766-41ph37euchuq5accjc0j5pd6jebu2lam.apps.googleusercontent.com"
-        val credentialManager = androidx.credentials.CredentialManager.create(context)
-        
-        val googleIdOption = com.google.android.libraries.identity.googleid.GetGoogleIdOption.Builder()
-            .setFilterByAuthorizedAccounts(false)
-            .setServerClientId(webClientId)
-            .setAutoSelectEnabled(true)
-            .build()
-
-        val request = androidx.credentials.GetCredentialRequest.Builder()
-            .addCredentialOption(googleIdOption)
-            .build()
-
+        viewModel.setOAuthIsRegister(isRegister)
+        val authUrl = "${if (config.url.endsWith("/")) config.url else "${config.url}/"}auth/v1/authorize?provider=google&redirect_to=supabase-mail://callback"
+        android.util.Log.i("GoogleAuth", "Launching Google Sign-In in System Browser: $authUrl")
         isWorking = true
-        coroutineScope.launch {
-            try {
-                android.util.Log.i("GoogleAuth", "Starting native Google Sign-In flow with ID: $webClientId")
-                val result = credentialManager.getCredential(
-                    context = context,
-                    request = request
-                )
-                
-                val credential = result.credential
-                if (credential is androidx.credentials.CustomCredential && 
-                    credential.type == com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                    val googleIdTokenCredential = com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.createFrom(credential.data)
-                    val idToken = googleIdTokenCredential.idToken
-                    
-                    viewModel.loginWithGoogleIdToken(
-                        idToken = idToken,
-                        isRegisterOnly = isRegister,
-                        isLoginOnly = !isRegister
-                    ) { authResult ->
-                        isWorking = false
-                        authResult.fold(
-                            onSuccess = { user ->
-                                AppSoundPlayer.playSuccess()
-                                Toast.makeText(context, "Welcome back, ${user.username}!", Toast.LENGTH_LONG).show()
-                            },
-                            onFailure = { err ->
-                                AppSoundPlayer.playDelete()
-                                Toast.makeText(context, "Google Auth Failed: ${err.localizedMessage}", Toast.LENGTH_LONG).show()
-                            }
-                        )
-                    }
-                } else {
-                    isWorking = false
-                    Toast.makeText(context, "Unsupported credential type: ${credential.type}", Toast.LENGTH_SHORT).show()
-                }
-            } catch (e: Exception) {
-                isWorking = false
-                val errMsg = e.localizedMessage ?: ""
-                android.util.Log.e("GoogleAuth", "Google Sign-In native flow failed: $errMsg", e)
-                
-                val isNoCredential = e is androidx.credentials.exceptions.NoCredentialException || 
-                        errMsg.contains("NoCredentialException", ignoreCase = true) || 
-                        errMsg.contains("no credential", ignoreCase = true) ||
-                        errMsg.contains("No credentials", ignoreCase = true)
-                
-                val isDevConsoleError = errMsg.contains("28444", ignoreCase = true) ||
-                        errMsg.contains("developer console", ignoreCase = true) ||
-                        errMsg.contains("DEVELOPER_ERROR", ignoreCase = true) ||
-                        errMsg.contains("ApiException: 10", ignoreCase = true)
-                
-                if (e is androidx.credentials.exceptions.GetCredentialCancellationException || 
-                    errMsg.contains("CancellationException", ignoreCase = true) || 
-                    errMsg.contains("cancelled", ignoreCase = true)) {
-                    Toast.makeText(context, "Google Sign-In cancelled", Toast.LENGTH_SHORT).show()
-                } else {
-                    // Automatically transition to Google Web Sign-In Fallback seamlessly
-                    android.util.Log.i("GoogleAuth", "Transitioning to Google Web Sign-In fallback...")
-                    Toast.makeText(context, "Opening Google Web Sign-In...", Toast.LENGTH_LONG).show()
-                    isWebViewRegister = isRegister
-                    showGoogleWebView = true
-                }
+        try {
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(authUrl)).apply {
+                addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+            context.startActivity(intent)
+        } catch (e: Exception) {
+            isWorking = false
+            Toast.makeText(context, "Failed to open browser: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -349,11 +302,10 @@ fun LoginScreen(
                 TextButton(
                     onClick = {
                         showNoCredentialDialog = false
-                        isWebViewRegister = (screenMode == "register")
-                        showGoogleWebView = true
+                        triggerGoogleAuth(isRegister = (screenMode == "register"))
                     }
                 ) {
-                    Text("Use Web Sign-In Fallback", fontWeight = FontWeight.Bold)
+                    Text("Sign In with Browser", fontWeight = FontWeight.Bold)
                 }
             }
         )
@@ -537,11 +489,10 @@ fun LoginScreen(
                 TextButton(
                     onClick = {
                         showDevConsoleDialog = false
-                        isWebViewRegister = (screenMode == "register")
-                        showGoogleWebView = true
+                        triggerGoogleAuth(isRegister = (screenMode == "register"))
                     }
                 ) {
-                    Text("Use Web Sign-In Fallback", fontWeight = FontWeight.Bold)
+                    Text("Sign In with Browser", fontWeight = FontWeight.Bold)
                 }
             }
         )

@@ -312,6 +312,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    var oauthIsRegister: Boolean = false
+        private set
+
+    fun setOAuthIsRegister(isRegister: Boolean) {
+        oauthIsRegister = isRegister
+    }
+
+    private val _oauthResultFlow = kotlinx.coroutines.flow.MutableSharedFlow<Result<UserEntity>>()
+    val oauthResultFlow = _oauthResultFlow.asSharedFlow()
+
+    fun handleOAuthAccessToken(accessToken: String) {
+        viewModelScope.launch {
+            android.util.Log.i("MainViewModel", "Logging in with OAuth Access Token. RegisterOnly=$oauthIsRegister")
+            val result = repository.loginWithSupabaseAccessToken(
+                accessToken = accessToken,
+                isRegisterOnly = oauthIsRegister,
+                isLoginOnly = !oauthIsRegister
+            )
+            if (result.isSuccess) {
+                syncUserProfile()
+            }
+            _oauthResultFlow.emit(result)
+        }
+    }
+
     fun loginWithSupabaseAccessToken(
         accessToken: String,
         isRegisterOnly: Boolean,
