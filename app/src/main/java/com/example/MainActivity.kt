@@ -16,12 +16,25 @@ import androidx.compose.runtime.getValue
 import com.example.features.MainViewModel
 import com.example.features.dashboard.NavigationHub
 import com.example.ui.theme.MyApplicationTheme
+import com.example.core.utils.EmailForegroundService
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        
+        // Ensure real-time email polling service is running in foreground
+        try {
+            val serviceIntent = Intent(this, EmailForegroundService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(serviceIntent)
+            } else {
+                startService(serviceIntent)
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("MainActivity", "Failed to start EmailForegroundService: ${e.localizedMessage}")
+        }
         
         // Handle incoming notification intent extra on cold start
         intent?.getStringExtra("EXTRA_INBOX_ID")?.let { inboxId ->

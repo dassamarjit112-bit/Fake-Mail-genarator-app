@@ -4,11 +4,13 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.util.Log
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.example.core.utils.EmailForegroundService
 import com.example.core.utils.EmailPollingWorker
 import java.util.concurrent.TimeUnit
 
@@ -20,6 +22,21 @@ class MailApplication : Application() {
         
         createNotificationChannel()
         scheduleBackgroundPolling()
+        startMailForegroundService()
+    }
+
+    private fun startMailForegroundService() {
+        try {
+            val intent = Intent(this, EmailForegroundService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+            Log.i("MailApplication", "Foreground service started successfully.")
+        } catch (e: Exception) {
+            Log.e("MailApplication", "Failed to start foreground service: ${e.localizedMessage}")
+        }
     }
 
     private fun createNotificationChannel() {

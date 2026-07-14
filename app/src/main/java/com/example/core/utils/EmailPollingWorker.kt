@@ -88,16 +88,18 @@ class EmailPollingWorker(
 
                         val newMessages = currentMessages.filter { it.id !in existingMessageIds }
 
-                        for (msg in newMessages) {
-                            val plainPreview = stripHtml(msg.htmlContent)
-                            showEmailNotification(
-                                inboxId = inbox.id,
-                                inboxAddress = inbox.emailAddress,
-                                sender = msg.sender ?: "Unknown Sender",
-                                subject = msg.subject ?: "No Subject",
-                                contentPreview = plainPreview,
-                                msgId = msg.id.hashCode()
-                            )
+                        if (existingMessageIds.isNotEmpty()) {
+                            for (msg in newMessages) {
+                                val plainPreview = stripHtml(msg.htmlContent)
+                                showEmailNotification(
+                                    inboxId = inbox.id,
+                                    inboxAddress = inbox.emailAddress,
+                                    sender = msg.sender ?: "Unknown Sender",
+                                    subject = msg.subject ?: "No Subject",
+                                    contentPreview = plainPreview,
+                                    msgId = msg.id.hashCode()
+                                )
+                            }
                         }
                     } catch (e: Exception) {
                         Log.e("EmailPollingWorker", "Failed to sync inbox ${inbox.emailAddress}: ${e.localizedMessage}")
