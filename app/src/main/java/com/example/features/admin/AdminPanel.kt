@@ -606,7 +606,7 @@ fun AdminTransferTab(
                     value = adminTransferEmail,
                     onValueChange = { adminTransferEmail = it },
                     label = { Text("Source Email Address") },
-                    placeholder = { Text("e.g. hello@hx.favglobal.in") },
+                    placeholder = { Text("e.g. hello@realmail.shop") },
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()

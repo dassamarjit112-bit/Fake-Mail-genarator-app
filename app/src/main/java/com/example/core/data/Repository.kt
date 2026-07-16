@@ -998,7 +998,7 @@ class MailRepository(
 
     // --- Inbox Operations ---
     suspend fun generateNewInbox(userId: String, requestedAddress: String? = null): InboxEntity = withContext(Dispatchers.IO) {
-        val domain = "hx.favglobal.in"
+        val domain = "realmail.shop"
         val cleanEmail = (requestedAddress?.trim() ?: run {
             val length = (7..8).random()
             val allowedChars = ('a'..'z')
