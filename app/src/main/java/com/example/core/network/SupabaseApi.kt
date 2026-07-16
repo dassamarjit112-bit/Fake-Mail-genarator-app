@@ -233,23 +233,40 @@ interface SupabaseApi {
     ): retrofit2.Response<SupabaseAuthUser>
 
     companion object {
+        private var cachedService: SupabaseApi? = null
+        private var cachedUrl: String? = null
+        private var cachedClient: OkHttpClient? = null
+
+        @Synchronized
         fun createService(baseUrl: String): SupabaseApi {
             val cleanUrl = if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"
             
-            val logging = HttpLoggingInterceptor().apply {
-                level = HttpLoggingInterceptor.Level.HEADERS
+            if (cachedService != null && cachedUrl == cleanUrl) {
+                return cachedService!!
             }
-            
-            val client = OkHttpClient.Builder()
-                .addInterceptor(logging)
-                .build()
 
-            return Retrofit.Builder()
+            if (cachedClient == null) {
+                val logging = HttpLoggingInterceptor().apply {
+                    level = HttpLoggingInterceptor.Level.HEADERS
+                }
+                cachedClient = OkHttpClient.Builder()
+                    .addInterceptor(logging)
+                    .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                    .writeTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                    .build()
+            }
+
+            val service = Retrofit.Builder()
                 .baseUrl(cleanUrl)
                 .addConverterFactory(MoshiConverterFactory.create())
-                .client(client)
+                .client(cachedClient!!)
                 .build()
                 .create(SupabaseApi::class.java)
+
+            cachedService = service
+            cachedUrl = cleanUrl
+            return service
         }
     }
 }

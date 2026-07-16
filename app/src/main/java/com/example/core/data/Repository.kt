@@ -371,24 +371,13 @@ class MailRepository(
             try {
                 val api = SupabaseApi.createService(config.url)
 
-                // Resolve identifier to email address first by querying the public users table.
+                // Resolve identifier to email address first.
                 var resolvedEmail = cleanIdentifier
                 var matchedUser: UserEntity? = null
 
                 if (cleanIdentifier.contains("@")) {
-                    // Email provided, query profile
-                    try {
-                        val remoteUsersByEmail = api.getUser(
-                            deviceToken = "eq.$cleanIdentifier",
-                            apiKey = config.anonKey,
-                            authHeader = "Bearer ${config.anonKey}"
-                        )
-                        if (remoteUsersByEmail.isNotEmpty()) {
-                            matchedUser = remoteUsersByEmail.first()
-                        }
-                    } catch (e: Exception) {
-                        Log.w("MailRepository", "Lookup profile by email failed", e)
-                    }
+                    // Email provided, skip pre-lookup to run login instantly!
+                    resolvedEmail = cleanIdentifier
                 } else {
                     // Username provided, lookup email
                     try {
@@ -421,6 +410,22 @@ class MailRepository(
                     val authBody = authResponse.body()
                     val authUser = authBody?.user
                     if (authUser != null) {
+                        // Retrieve public profile after login if we skipped pre-lookup
+                        if (matchedUser == null) {
+                            try {
+                                val remoteUsersById = api.getUserById(
+                                    idFilter = "eq.${authUser.id}",
+                                    apiKey = config.anonKey,
+                                    authHeader = "Bearer ${config.anonKey}"
+                                )
+                                if (remoteUsersById.isNotEmpty()) {
+                                    matchedUser = remoteUsersById.first()
+                                }
+                            } catch (e: Exception) {
+                                Log.w("MailRepository", "Post-login lookup profile by ID failed", e)
+                            }
+                        }
+
                         // Construct UserEntity
                         val finalUser = matchedUser ?: UserEntity(
                             id = authUser.id,
@@ -569,40 +574,7 @@ class MailRepository(
                     // This ensures full compliance with Supabase Row Level Security (RLS) rules.
                     val bearerToken = if (!accessToken.isNullOrBlank()) "Bearer $accessToken" else "Bearer ${config.anonKey}"
                     
-                    var matchedUser: UserEntity? = null
-                    
-                    // 1. Try to find the user by their exact Supabase Auth UUID (most robust)
-                    try {
-                        val remoteUsersById = api.getUserById(
-                            idFilter = "eq.${authUser.id}",
-                            apiKey = config.anonKey,
-                            authHeader = bearerToken
-                        )
-                        if (remoteUsersById.isNotEmpty()) {
-                            matchedUser = remoteUsersById.first()
-                        }
-                    } catch (e: Exception) {
-                        Log.w("MailRepository", "Lookup profile by ID during Google auth failed", e)
-                    }
-
-                    // 2. If not found by ID, fallback to searching by Email
-                    if (matchedUser == null && resolvedEmail.isNotBlank()) {
-                        try {
-                            val remoteUsersByEmail = api.getUser(
-                                deviceToken = "eq.$resolvedEmail",
-                                apiKey = config.anonKey,
-                                authHeader = bearerToken
-                            )
-                            if (remoteUsersByEmail.isNotEmpty()) {
-                                matchedUser = remoteUsersByEmail.first()
-                            }
-                        } catch (e: Exception) {
-                            Log.w("MailRepository", "Lookup profile by email during Google auth failed", e)
-                        }
-                    }
-
-                    // Auto-login or auto-register seamlessly without restrictive errors
-                    val finalUser = matchedUser ?: UserEntity(
+                    var finalUser = UserEntity(
                         id = authUser.id,
                         deviceToken = resolvedEmail,
                         username = resolvedEmail.substringBefore("@"),
@@ -611,9 +583,8 @@ class MailRepository(
                         createdAt = null
                     )
 
-                    userDao.replaceActiveUser(finalUser)
-
-                    // 3. Sync or insert the Google authenticated user into Supabase's public users table
+                    // Sync or insert the Google authenticated user into Supabase's public users table
+                    // Using resolution=merge-duplicates allows safe registration / login in a single call.
                     try {
                         val createResponse = api.createUser(
                             user = SupabaseUser.fromEntity(finalUser),
@@ -623,6 +594,15 @@ class MailRepository(
                             onConflict = "id"
                         )
                         if (createResponse.isSuccessful) {
+                            val returnedList = createResponse.body()
+                            val returnedUser = returnedList?.firstOrNull()
+                            if (returnedUser != null) {
+                                finalUser = finalUser.copy(
+                                    username = returnedUser.username,
+                                    isAdmin = returnedUser.isAdmin,
+                                    createdAt = returnedUser.createdAt
+                                )
+                            }
                             Log.i("MailRepository", "Google user profile successfully synchronized in Supabase database")
                         } else {
                             val errorBody = createResponse.errorBody()?.string() ?: ""
@@ -632,6 +612,7 @@ class MailRepository(
                         Log.e("MailRepository", "Failed to sync Google user to public table", ex)
                     }
 
+                    userDao.replaceActiveUser(finalUser)
                     return@withContext Result.success(finalUser)
                 }
             }
@@ -1026,58 +1007,34 @@ class MailRepository(
             try {
                 val api = SupabaseApi.createService(config.url)
                 
-                // 1. Ensure user exists on Supabase to prevent foreign key violation on user_id
-                if (activeUser != null) {
-                    var remoteUsers = emptyList<UserEntity>()
-                    try {
-                        remoteUsers = api.getUserById(
-                            idFilter = "eq.${activeUser.id}",
-                            apiKey = config.anonKey,
-                            authHeader = "Bearer ${config.anonKey}"
-                        )
-                    } catch (e: Exception) {
-                        Log.w("MailRepository", "Failed to query user by ID, trying deviceToken", e)
-                    }
-                    if (remoteUsers.isEmpty()) {
-                        try {
-                            remoteUsers = api.getUser(
-                                deviceToken = "eq.${activeUser.deviceToken}",
-                                apiKey = config.anonKey,
-                                authHeader = "Bearer ${config.anonKey}"
-                            )
-                        } catch (e: Exception) {
-                            Log.w("MailRepository", "Failed to query user by deviceToken", e)
-                        }
-                    }
-                    if (remoteUsers.isNotEmpty()) {
-                        val remoteUser = remoteUsers.first()
-                        finalUserId = remoteUser.id
-                        updatedInbox = updatedInbox.copy(userId = finalUserId)
-                    } else {
-                        Log.i("MailRepository", "User not found on Supabase during inbox creation. Provisioning user first...")
-                        val userResponse = api.createUser(
-                            user = SupabaseUser.fromEntity(activeUser),
-                            apiKey = config.anonKey,
-                            authHeader = "Bearer ${config.anonKey}",
-                            prefer = "resolution=merge-duplicates,return=representation",
-                            onConflict = "id"
-                        )
-                        if (!userResponse.isSuccessful) {
-                            val errorMsg = userResponse.errorBody()?.string() ?: ""
-                            Log.e("MailRepository", "Failed to provision user during inbox generation: ${userResponse.code()} $errorMsg")
-                            handleSupabaseError(userResponse.code(), errorMsg)
-                        }
-                    }
-                }
-
-                // 2. Insert the inbox
-                val response = api.createInbox(
+                var response = api.createInbox(
                     inbox = updatedInbox,
                     apiKey = config.anonKey,
                     authHeader = "Bearer ${config.anonKey}",
                     prefer = "resolution=merge-duplicates,return=representation",
                     onConflict = "email_address"
                 )
+
+                if (!response.isSuccessful && activeUser != null) {
+                    Log.i("MailRepository", "Inbox creation returned non-success, attempting to provision user profile...")
+                    val userResponse = api.createUser(
+                        user = SupabaseUser.fromEntity(activeUser),
+                        apiKey = config.anonKey,
+                        authHeader = "Bearer ${config.anonKey}",
+                        prefer = "resolution=merge-duplicates,return=representation",
+                        onConflict = "id"
+                    )
+                    if (userResponse.isSuccessful) {
+                        response = api.createInbox(
+                            inbox = updatedInbox,
+                            apiKey = config.anonKey,
+                            authHeader = "Bearer ${config.anonKey}",
+                            prefer = "resolution=merge-duplicates,return=representation",
+                            onConflict = "email_address"
+                        )
+                    }
+                }
+
                 if (response.isSuccessful) {
                     val savedInbox = response.body()?.firstOrNull() ?: updatedInbox
                     inboxDao.insertInbox(savedInbox)

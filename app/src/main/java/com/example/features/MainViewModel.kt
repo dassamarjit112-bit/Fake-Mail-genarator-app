@@ -10,6 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -215,11 +216,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val inbox = _activeInbox.value
         viewModelScope.launch {
             _isRefreshing.value = true
-            if (user != null && _isOnline.value) {
-                repository.fetchInboxes(user.id)
-            }
-            if (inbox != null && _isOnline.value) {
-                repository.fetchMessagesForInbox(inbox.id)
+            if (_isOnline.value) {
+                val d1 = async {
+                    if (user != null) {
+                        repository.fetchInboxes(user.id)
+                    }
+                }
+                val d2 = async {
+                    if (inbox != null) {
+                        repository.fetchMessagesForInbox(inbox.id)
+                    }
+                }
+                d1.await()
+                d2.await()
             }
             _isRefreshing.value = false
         }
