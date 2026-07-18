@@ -419,11 +419,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun startBackgroundPollingLoop() {
         pollingJob?.cancel()
         pollingJob = viewModelScope.launch {
+            var counter = 0
             while (true) {
                 delay(8000L)
                 val active = _activeInbox.value
                 if (active != null && _isOnline.value) {
                     repository.fetchMessagesForInbox(active.id)
+                }
+                counter++
+                if (counter % 2 == 0) {
+                    syncUserProfile()
                 }
             }
         }
