@@ -37,10 +37,8 @@ fun AccountScreen(
 ) {
     val context = LocalContext.current
     val activeUser by viewModel.activeUser.collectAsState()
-    val config by viewModel.supabaseConfig.collectAsState()
 
     var usernameInput by remember { mutableStateOf("") }
-    var supabaseEnabled by remember { mutableStateOf(false) }
 
     var showAdminPanel by remember { mutableStateOf(false) }
 
@@ -68,9 +66,6 @@ fun AccountScreen(
         }
     }
 
-    LaunchedEffect(config) {
-        supabaseEnabled = config.isSupabaseEnabled
-    }
 
     if (showAdminPanel) {
         // Full screen dialog wrapper for the Admin Panel
@@ -229,36 +224,107 @@ fun AccountScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Logged-In Email and Admin Status Information
+                    // Logged-In Email and User Status Information
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Logged-In Email",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        // Email Box
+                        Card(
+                            modifier = Modifier.weight(1.2f),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
                             )
-                            Text(
-                                text = activeUser?.deviceToken ?: "Not Logged In",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold
-                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Email,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "Logged-In Email",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = activeUser?.deviceToken ?: "Not Logged In",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
 
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = "Admin Status",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        // User Status Box
+                        val isAdmin = activeUser?.isAdmin == true
+                        Card(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isAdmin) {
+                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.15f)
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.15f)
+                                }
                             )
-                            Text(
-                                text = if (activeUser?.isAdmin == true) "EXECUTIVE" else "REGULAR",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (activeUser?.isAdmin == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
-                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isAdmin) {
+                                                MaterialTheme.colorScheme.error.copy(alpha = 0.15f)
+                                            } else {
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                                            }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (isAdmin) Icons.Default.Shield else Icons.Default.Verified,
+                                        contentDescription = null,
+                                        tint = if (isAdmin) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "User Status",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = if (isAdmin) "Admin" else "Active",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isAdmin) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -291,86 +357,6 @@ fun AccountScreen(
                 }
             }
 
-            // Developer settings: Supabase Database Matrix
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f), RoundedCornerShape(28.dp)),
-                shape = RoundedCornerShape(28.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    Text(
-                        text = "CLOUD ENGINE INTEGRATION",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.padding(bottom = 12.dp)
-                    )
-
-                    // Connection Status indicator
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(
-                                if (config.isSupabaseEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
-                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.05f)
-                            )
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (config.isSupabaseEnabled) Icons.Default.CloudQueue else Icons.Default.CloudOff,
-                            contentDescription = null,
-                            tint = if (config.isSupabaseEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = if (config.isSupabaseEnabled) "Live Connection Active" else "Offline-First Local Mode",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = if (config.isSupabaseEnabled) "Routing data streams through cloud service" else "Storing inboxes and letters locally in Room DB",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Connect Live Cloud Database",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Switch(
-                            checked = supabaseEnabled,
-                            onCheckedChange = { checked ->
-                                supabaseEnabled = checked
-                                viewModel.saveSupabaseConfig(
-                                    url = config.url,
-                                    key = config.anonKey,
-                                    enabled = checked,
-                                    googleClientId = config.googleClientId
-                                )
-                                Toast.makeText(context, if (checked) "Connected to Cloud Matrix" else "Offline Mode Enabled", Toast.LENGTH_SHORT).show()
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.primary,
-                                checkedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
-                            )
-                        )
-                    }
-                }
-            }
 
             // Support & Help Desk Card
             Card(
