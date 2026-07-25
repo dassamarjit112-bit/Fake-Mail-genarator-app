@@ -22,9 +22,10 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
 
-      - name: Generate Gradle Wrapper if needed
+      - name: Generate or Repair Gradle Wrapper
         run: |
-          if [ ! -f gradlew ]; then
+          if [ ! -f gradle/wrapper/gradle-wrapper.jar ] || ! jar -tf gradle/wrapper/gradle-wrapper.jar >/dev/null 2>&1; then
+            echo "Gradle wrapper jar is missing or corrupt. Regenerating..."
             gradle wrapper
           fi
           chmod +x gradlew
