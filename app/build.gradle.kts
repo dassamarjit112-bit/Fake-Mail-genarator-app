@@ -25,16 +25,23 @@ android {
 
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+      val envKsPath = System.getenv("KEYSTORE_PATH")
+      val envKsFile = System.getenv("KEYSTORE_FILE")
+      val keystorePath = when {
+        !envKsPath.isNullOrBlank() -> envKsPath
+        !envKsFile.isNullOrBlank() -> if (file(envKsFile).isAbsolute) envKsFile else "${rootDir}/$envKsFile"
+        file("${rootDir}/app/upload-key.jks").exists() -> "${rootDir}/app/upload-key.jks"
+        else -> "${rootDir}/my-upload-key.jks"
+      }
       storeFile = file(keystorePath)
       
-      val storePwd = System.getenv("STORE_PASSWORD")
+      val storePwd = System.getenv("STORE_PASSWORD") ?: System.getenv("KEY_STORE_PASSWORD")
       storePassword = if (!storePwd.isNullOrBlank()) storePwd else "android"
       
-      val keyAliasEnv = System.getenv("KEY_ALIAS")
+      val keyAliasEnv = System.getenv("KEY_ALIAS") ?: System.getenv("ALIAS") ?: System.getenv("RELEASE_KEY_ALIAS")
       keyAlias = if (!keyAliasEnv.isNullOrBlank()) keyAliasEnv else "upload"
       
-      val keyPwd = System.getenv("KEY_PASSWORD")
+      val keyPwd = System.getenv("KEY_PASSWORD") ?: System.getenv("RELEASE_KEY_PASSWORD")
       keyPassword = if (!keyPwd.isNullOrBlank()) keyPwd else "android"
     }
     create("debugConfig") {
