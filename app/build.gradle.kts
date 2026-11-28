@@ -21,6 +21,74 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    fun loadDotEnv(fileName: String): Map<String, String> {
+      val file = rootProject.file(fileName)
+      if (!file.exists()) return emptyMap()
+      val map = mutableMapOf<String, String>()
+      file.readLines().forEach { rawLine ->
+        val line = rawLine.trim()
+        if (line.isEmpty() || line.startsWith("#")) return@forEach
+        val idx = line.indexOf('=')
+        if (idx > 0) {
+          val k = line.substring(0, idx).trim().removePrefix("export ").trim()
+          val v = line.substring(idx + 1).trim().trim('"', '\'')
+          if (k.isNotEmpty() && v.isNotEmpty()) {
+            map[k] = v
+          }
+        }
+      }
+      return map
+    }
+
+    val envFileMap = loadDotEnv(".env")
+    val envExampleMap = loadDotEnv(".env.example")
+
+    fun resolveAppConfig(vararg keys: String, placeholder: String): String {
+      for (key in keys) {
+        val fromEnv = providers.environmentVariable(key).orNull?.trim()?.trim('"', '\'')
+        if (!fromEnv.isNullOrBlank() && fromEnv != placeholder) return fromEnv
+        val fromGradleProp = providers.gradleProperty(key).orNull?.trim()?.trim('"', '\'')
+        if (!fromGradleProp.isNullOrBlank() && fromGradleProp != placeholder) return fromGradleProp
+        val fromDotEnv = envFileMap[key]?.trim()?.trim('"', '\'')
+        if (!fromDotEnv.isNullOrBlank() && fromDotEnv != placeholder) return fromDotEnv
+      }
+      for (key in keys) {
+        val fromExample = envExampleMap[key]?.trim()?.trim('"', '\'')
+        if (!fromExample.isNullOrBlank()) return fromExample
+      }
+      return placeholder
+    }
+
+    fun quoteForBuildConfig(value: String): String =
+      "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+    val resolvedSupabaseUrl = resolveAppConfig(
+      "SUPABASE_URL",
+      "NEXT_PUBLIC_SUPABASE_URL",
+      "VITE_SUPABASE_URL",
+      "SUPABASE_PROJECT_URL",
+      "SUPABASE_BACKEND_URL",
+      placeholder = "YOUR_SUPABASE_URL"
+    )
+    val resolvedSupabaseAnonKey = resolveAppConfig(
+      "SUPABASE_ANON_KEY",
+      "SUPABASE_KEY",
+      "SUPABASE_API_KEY",
+      "SUPABASE_PUBLISHABLE_KEY",
+      "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+      "VITE_SUPABASE_ANON_KEY",
+      placeholder = "YOUR_SUPABASE_ANON_KEY"
+    )
+    val resolvedGoogleClientId = resolveAppConfig(
+      "GOOGLE_CLIENT_ID",
+      "GOOGLE_WEB_CLIENT_ID",
+      placeholder = ""
+    )
+
+    buildConfigField("String", "SUPABASE_URL", quoteForBuildConfig(resolvedSupabaseUrl))
+    buildConfigField("String", "SUPABASE_ANON_KEY", quoteForBuildConfig(resolvedSupabaseAnonKey))
+    buildConfigField("String", "GOOGLE_CLIENT_ID", quoteForBuildConfig(resolvedGoogleClientId))
   }
 
   signingConfigs {
@@ -77,6 +145,9 @@ android {
 secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
+  ignoreList.add("SUPABASE_URL")
+  ignoreList.add("SUPABASE_ANON_KEY")
+  ignoreList.add("GOOGLE_CLIENT_ID")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

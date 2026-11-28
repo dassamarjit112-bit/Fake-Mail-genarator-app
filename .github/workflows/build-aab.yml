@@ -5,75 +5,127 @@ on:
     branches: [ "**" ]
   pull_request:
     branches: [ "**" ]
-  workflow_dispatch: # Allows manual trigger from GitHub UI
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'GitHub Environment name containing your secrets (default: production)'
+        required: false
+        default: 'production'
 
 jobs:
   build:
     name: Build Android App Bundle (.aab)
     runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || vars.GITHUB_ENVIRONMENT || 'production' }}
 
     steps:
-    - name: Checkout Code
-      uses: actions/checkout@v4
+      - name: Checkout Code
+        uses: actions/checkout@v4
 
-    - name: Set up JDK 17
-      uses: actions/setup-java@v4
-      with:
-        distribution: 'temurin'
-        java-version: '17'
-        cache: 'gradle'
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
 
-    - name: Generate Fresh Gradle Wrapper
-      run: gradle wrapper
-
-    - name: Grant Execute Permission for Gradlew
-      run: chmod +x gradlew
-
-    - name: Ensure Debug Keystore Exists
-      run: |
-        if [ ! -f debug.keystore ]; then
-          if [ -f debug.keystore.base64 ]; then
-            echo "Decoding debug.keystore.base64..."
-            base64 -d debug.keystore.base64 > debug.keystore
-          else
-            echo "Generating fresh debug keystore..."
-            keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+      - name: Generate or Repair Gradle Wrapper
+        run: |
+          if [ ! -f gradle/wrapper/gradle-wrapper.jar ] || ! jar -tf gradle/wrapper/gradle-wrapper.jar >/dev/null 2>&1; then
+            gradle wrapper
           fi
-        fi
+          chmod +x gradlew
 
-    - name: Setup Keystore for Signed Release AAB
-      id: keystore-setup
-      run: |
-        KEY_DATA="${{ secrets.SIGNING_KEY || secrets.KEYSTORE_BASE64 }}"
-        if [ ! -z "$KEY_DATA" ]; then
-          echo "Decoding release keystore from GitHub Secrets..."
-          echo "$KEY_DATA" | base64 -d > my-upload-key.jks
-          mkdir -p app && cp my-upload-key.jks app/upload-key.jks
-          echo "alias=${{ secrets.ALIAS || secrets.KEY_ALIAS || 'upload' }}" >> $GITHUB_OUTPUT
-        else
-          echo "No release keystore secret found. Copying debug keystore to release fallback path..."
-          cp debug.keystore my-upload-key.jks
-          mkdir -p app && cp debug.keystore app/upload-key.jks
-          echo "alias=androiddebugkey" >> $GITHUB_OUTPUT
-        fi
+      - name: Inject & Verify App Environment Secrets
+        env:
+          RAW_SUPABASE_URL: ${{ secrets.SUPABASE_URL || vars.SUPABASE_URL || secrets.NEXT_PUBLIC_SUPABASE_URL || vars.NEXT_PUBLIC_SUPABASE_URL || secrets.VITE_SUPABASE_URL || vars.VITE_SUPABASE_URL || secrets.SUPABASE_PROJECT_URL || vars.SUPABASE_PROJECT_URL || secrets.SUPABASE_BACKEND_URL || vars.SUPABASE_BACKEND_URL }}
+          RAW_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY || vars.SUPABASE_ANON_KEY || secrets.SUPABASE_KEY || vars.SUPABASE_KEY || secrets.SUPABASE_API_KEY || vars.SUPABASE_API_KEY || secrets.SUPABASE_PUBLISHABLE_KEY || vars.SUPABASE_PUBLISHABLE_KEY || secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY || vars.NEXT_PUBLIC_SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_ANON_KEY || vars.VITE_SUPABASE_ANON_KEY }}
+          RAW_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID || vars.GOOGLE_CLIENT_ID || secrets.GOOGLE_WEB_CLIENT_ID || vars.GOOGLE_WEB_CLIENT_ID }}
+        run: |
+          clean_val() {
+            printf '%s' "$1" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"
+          }
+          SB_URL="$(clean_val "$RAW_SUPABASE_URL")"
+          SB_KEY="$(clean_val "$RAW_SUPABASE_ANON_KEY")"
+          G_CID="$(clean_val "$RAW_GOOGLE_CLIENT_ID")"
 
-    - name: Build Play Store AAB (Release Bundle)
-      env:
-        KEYSTORE_PATH: "${{ github.workspace }}/my-upload-key.jks"
-        KEYSTORE_FILE: "upload-key.jks"
-        KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD || secrets.STORE_PASSWORD || 'android' }}
-        STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD || secrets.STORE_PASSWORD || 'android' }}
-        KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'android' }}
-        RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'android' }}
-        KEY_ALIAS: ${{ secrets.ALIAS || secrets.KEY_ALIAS || steps.keystore-setup.outputs.alias }}
-        RELEASE_KEY_ALIAS: ${{ secrets.ALIAS || secrets.KEY_ALIAS || steps.keystore-setup.outputs.alias }}
-        ALIAS: ${{ secrets.ALIAS || secrets.KEY_ALIAS || steps.keystore-setup.outputs.alias }}
-      run: ./gradlew bundleRelease --no-daemon
+          echo "SUPABASE_URL configured: $([ -n "$SB_URL" ] && echo "YES (${#SB_URL} chars)" || echo "NO")"
+          echo "SUPABASE_ANON_KEY configured: $([ -n "$SB_KEY" ] && echo "YES (${#SB_KEY} chars)" || echo "NO")"
+          echo "GOOGLE_CLIENT_ID configured: $([ -n "$G_CID" ] && echo "YES (${#G_CID} chars)" || echo "USING DEFAULT")"
 
-    - name: Upload Play Store AAB Artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: SecureMail-Release-AAB
-        path: app/build/outputs/bundle/release/app-release.aab
-        if-no-files-found: error
-        retention-days: 14
+          if [ -z "$SB_URL" ] || [ -z "$SB_KEY" ]; then
+            echo "::error::Missing SUPABASE_URL or SUPABASE_ANON_KEY! Add them to Repository Secrets OR to the 'production' Environment (or set repository variable GITHUB_ENVIRONMENT to match your GitHub Environment name)."
+            exit 1
+          fi
+
+          {
+            printf 'SUPABASE_URL=%s\n' "$SB_URL"
+            printf 'SUPABASE_ANON_KEY=%s\n' "$SB_KEY"
+            if [ -n "$G_CID" ]; then
+              printf 'GOOGLE_CLIENT_ID=%s\n' "$G_CID"
+            fi
+          } > .env
+
+          {
+            printf 'SUPABASE_URL=%s\n' "$SB_URL"
+            printf 'SUPABASE_ANON_KEY=%s\n' "$SB_KEY"
+            if [ -n "$G_CID" ]; then
+              printf 'GOOGLE_CLIENT_ID=%s\n' "$G_CID"
+            fi
+          } >> "$GITHUB_ENV"
+
+      - name: Ensure Debug Keystore Exists
+        run: |
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+
+      - name: Setup Keystore for Signed Release AAB
+        id: keystore-setup
+        run: |
+          KEY_DATA="${{ secrets.SIGNING_KEY || secrets.KEYSTORE_BASE64 }}"
+          if [ -n "$KEY_DATA" ]; then
+            echo "Decoding release keystore from GitHub Secrets..."
+            echo "$KEY_DATA" | base64 -d > my-upload-key.jks
+            mkdir -p app && cp my-upload-key.jks app/upload-key.jks
+            echo "alias=${{ secrets.ALIAS || secrets.KEY_ALIAS || 'upload' }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No release keystore secret found. Generating temporary upload keystore for CI verification only."
+            keytool -genkeypair -v -keystore app/upload-key.jks -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 10000 -alias upload -storepass android -keypass android -dname "CN=Mail Generator,O=App Release,C=US"
+            cp app/upload-key.jks my-upload-key.jks
+            echo "alias=upload" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Play Store AAB (Release Bundle)
+        env:
+          KEYSTORE_PATH: "${{ github.workspace }}/app/upload-key.jks"
+          KEYSTORE_FILE: "upload-key.jks"
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD || secrets.STORE_PASSWORD || 'android' }}
+          STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD || secrets.STORE_PASSWORD || 'android' }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'android' }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'android' }}
+          KEY_ALIAS: ${{ secrets.ALIAS || secrets.KEY_ALIAS || steps.keystore-setup.outputs.alias }}
+          RELEASE_KEY_ALIAS: ${{ secrets.ALIAS || secrets.KEY_ALIAS || steps.keystore-setup.outputs.alias }}
+          ALIAS: ${{ secrets.ALIAS || secrets.KEY_ALIAS || steps.keystore-setup.outputs.alias }}
+        run: ./gradlew bundleRelease --no-daemon --no-configuration-cache
+
+      - name: Verify Supabase Config Embedded in Release BuildConfig
+        run: |
+          BC="app/build/generated/source/buildConfig/release/com/example/BuildConfig.java"
+          if [ ! -f "$BC" ] || grep -q "YOUR_SUPABASE_URL\|YOUR_SUPABASE_ANON_KEY" "$BC"; then
+            echo "::error::BuildConfig still contains placeholder Supabase values! Aborting artifact upload."
+            exit 1
+          fi
+          echo "Verified: Real SUPABASE_URL and SUPABASE_ANON_KEY are compiled into Release AAB."
+
+      - name: Upload Play Store AAB Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SecureMail-Release-AAB
+          path: app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 14

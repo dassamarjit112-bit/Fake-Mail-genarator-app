@@ -191,17 +191,26 @@ class MailRepository(
 
     // --- Configuration Accessors (reads SharedPreferences or BuildConfig from .env/Secrets) ---
     fun getSupabaseConfig(): SupabaseConfig {
-        val savedUrl = sharedPrefs.getString("supabase_url", null)
-        val buildUrl = BuildConfig.SUPABASE_URL.takeUnless { it == "YOUR_SUPABASE_URL" } ?: ""
-        val url = if (!savedUrl.isNullOrBlank()) savedUrl else buildUrl
+        fun cleanConfigValue(raw: String?, placeholder: String): String {
+            val cleaned = raw?.trim()?.trim('"', '\'') ?: ""
+            return if (cleaned.isBlank() || cleaned == placeholder) "" else cleaned
+        }
 
-        val savedKey = SecurePrefsHelper.getDecryptedString(sharedPrefs, "supabase_anon_key")
-        val buildKey = BuildConfig.SUPABASE_ANON_KEY.takeUnless { it == "YOUR_SUPABASE_ANON_KEY" } ?: ""
-        val key = if (!savedKey.isNullOrBlank()) savedKey else buildKey
+        val savedUrl = cleanConfigValue(sharedPrefs.getString("supabase_url", null), "YOUR_SUPABASE_URL")
+        val buildUrl = cleanConfigValue(BuildConfig.SUPABASE_URL, "YOUR_SUPABASE_URL")
+        val url = savedUrl.ifBlank { buildUrl }
 
-        val enabled = sharedPrefs.getBoolean("supabase_enabled", url.isNotBlank() && key.isNotBlank())
-        val savedGoogleClientId = sharedPrefs.getString("google_client_id", null)
-        val googleClientId = if (!savedGoogleClientId.isNullOrBlank()) savedGoogleClientId else BuildConfig.GOOGLE_CLIENT_ID
+        val savedKey = cleanConfigValue(
+            SecurePrefsHelper.getDecryptedString(sharedPrefs, "supabase_anon_key"),
+            "YOUR_SUPABASE_ANON_KEY"
+        )
+        val buildKey = cleanConfigValue(BuildConfig.SUPABASE_ANON_KEY, "YOUR_SUPABASE_ANON_KEY")
+        val key = savedKey.ifBlank { buildKey }
+
+        val enabled = url.isNotBlank() && key.isNotBlank()
+        val savedGoogleClientId = cleanConfigValue(sharedPrefs.getString("google_client_id", null), "")
+        val buildGoogleClientId = cleanConfigValue(BuildConfig.GOOGLE_CLIENT_ID, "")
+        val googleClientId = savedGoogleClientId.ifBlank { buildGoogleClientId }
         return SupabaseConfig(url, key, enabled, googleClientId)
     }
 

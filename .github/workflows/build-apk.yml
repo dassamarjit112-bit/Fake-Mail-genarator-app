@@ -5,49 +5,122 @@ on:
     branches: [ "**" ]
   pull_request:
     branches: [ "**" ]
-  workflow_dispatch: # Allows manual trigger from GitHub UI
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'GitHub Environment name containing your secrets (default: production)'
+        required: false
+        default: 'production'
 
 jobs:
   build:
-    name: Build APK
+    name: Build Signed Release APK
     runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || vars.GITHUB_ENVIRONMENT || 'production' }}
 
     steps:
-    - name: Checkout Code
-      uses: actions/checkout@v4
+      - name: Checkout Code
+        uses: actions/checkout@v4
 
-    - name: Set up JDK 17
-      uses: actions/setup-java@v4
-      with:
-        distribution: 'temurin'
-        java-version: '17'
-        cache: 'gradle'
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
 
-    - name: Generate Fresh Gradle Wrapper
-      run: gradle wrapper
-
-    - name: Grant Execute Permission for Gradlew
-      run: chmod +x gradlew
-
-    - name: Ensure Debug Keystore Exists
-      run: |
-        if [ ! -f debug.keystore ]; then
-          if [ -f debug.keystore.base64 ]; then
-            echo "Decoding debug.keystore.base64..."
-            base64 -d debug.keystore.base64 > debug.keystore
-          else
-            echo "Generating fresh debug keystore..."
-            keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+      - name: Generate or Repair Gradle Wrapper
+        run: |
+          if [ ! -f gradle/wrapper/gradle-wrapper.jar ] || ! jar -tf gradle/wrapper/gradle-wrapper.jar >/dev/null 2>&1; then
+            gradle wrapper
           fi
-        fi
+          chmod +x gradlew
 
-    - name: Build Debug APK
-      run: ./gradlew assembleDebug --no-daemon
+      - name: Inject & Verify App Environment Secrets
+        env:
+          RAW_SUPABASE_URL: ${{ secrets.SUPABASE_URL || vars.SUPABASE_URL || secrets.NEXT_PUBLIC_SUPABASE_URL || vars.NEXT_PUBLIC_SUPABASE_URL || secrets.VITE_SUPABASE_URL || vars.VITE_SUPABASE_URL || secrets.SUPABASE_PROJECT_URL || vars.SUPABASE_PROJECT_URL || secrets.SUPABASE_BACKEND_URL || vars.SUPABASE_BACKEND_URL }}
+          RAW_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY || vars.SUPABASE_ANON_KEY || secrets.SUPABASE_KEY || vars.SUPABASE_KEY || secrets.SUPABASE_API_KEY || vars.SUPABASE_API_KEY || secrets.SUPABASE_PUBLISHABLE_KEY || vars.SUPABASE_PUBLISHABLE_KEY || secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY || vars.NEXT_PUBLIC_SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_ANON_KEY || vars.VITE_SUPABASE_ANON_KEY }}
+          RAW_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID || vars.GOOGLE_CLIENT_ID || secrets.GOOGLE_WEB_CLIENT_ID || vars.GOOGLE_WEB_CLIENT_ID }}
+        run: |
+          clean_val() {
+            printf '%s' "$1" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"
+          }
+          SB_URL="$(clean_val "$RAW_SUPABASE_URL")"
+          SB_KEY="$(clean_val "$RAW_SUPABASE_ANON_KEY")"
+          G_CID="$(clean_val "$RAW_GOOGLE_CLIENT_ID")"
 
-    - name: Upload Debug APK Artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: TempMail-Secure-Debug-APK
-        path: app/build/outputs/apk/debug/app-debug.apk
-        if-no-files-found: error
-        retention-days: 7
+          echo "SUPABASE_URL configured: $([ -n "$SB_URL" ] && echo "YES (${#SB_URL} chars)" || echo "NO")"
+          echo "SUPABASE_ANON_KEY configured: $([ -n "$SB_KEY" ] && echo "YES (${#SB_KEY} chars)" || echo "NO")"
+          echo "GOOGLE_CLIENT_ID configured: $([ -n "$G_CID" ] && echo "YES (${#G_CID} chars)" || echo "USING DEFAULT")"
+
+          if [ -z "$SB_URL" ] || [ -z "$SB_KEY" ]; then
+            echo "::error::Missing SUPABASE_URL or SUPABASE_ANON_KEY! Add them to Repository Secrets OR to the 'production' Environment (or set repository variable GITHUB_ENVIRONMENT to match your GitHub Environment name)."
+            exit 1
+          fi
+
+          {
+            printf 'SUPABASE_URL=%s\n' "$SB_URL"
+            printf 'SUPABASE_ANON_KEY=%s\n' "$SB_KEY"
+            if [ -n "$G_CID" ]; then
+              printf 'GOOGLE_CLIENT_ID=%s\n' "$G_CID"
+            fi
+          } > .env
+
+          {
+            printf 'SUPABASE_URL=%s\n' "$SB_URL"
+            printf 'SUPABASE_ANON_KEY=%s\n' "$SB_KEY"
+            if [ -n "$G_CID" ]; then
+              printf 'GOOGLE_CLIENT_ID=%s\n' "$G_CID"
+            fi
+          } >> "$GITHUB_ENV"
+
+      - name: Ensure Debug Keystore Exists
+        run: |
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+
+      - name: Decode Upload Signing Keystore from Secrets
+        run: |
+          KEY_DATA="${{ secrets.SIGNING_KEY || secrets.KEYSTORE_BASE64 }}"
+          if [ -n "$KEY_DATA" ]; then
+            echo "$KEY_DATA" | base64 --decode > app/upload-key.jks
+            cp app/upload-key.jks my-upload-key.jks
+          else
+            echo "::warning::No SIGNING_KEY secret configured. Generating temporary upload keystore for CI verification only."
+            keytool -genkeypair -v -keystore app/upload-key.jks -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 10000 -alias upload -storepass android -keypass android -dname "CN=Mail Generator,O=App Release,C=US"
+            cp app/upload-key.jks my-upload-key.jks
+          fi
+
+      - name: Build Signed Release APK
+        env:
+          KEYSTORE_FILE: upload-key.jks
+          KEYSTORE_PATH: "${{ github.workspace }}/app/upload-key.jks"
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD || secrets.STORE_PASSWORD || 'android' }}
+          STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD || secrets.STORE_PASSWORD || 'android' }}
+          RELEASE_KEY_ALIAS: ${{ secrets.ALIAS || secrets.KEY_ALIAS || 'upload' }}
+          KEY_ALIAS: ${{ secrets.ALIAS || secrets.KEY_ALIAS || 'upload' }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'android' }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'android' }}
+        run: ./gradlew assembleRelease --no-daemon --no-configuration-cache
+
+      - name: Verify Supabase Config Embedded in Release BuildConfig
+        run: |
+          BC="app/build/generated/source/buildConfig/release/com/example/BuildConfig.java"
+          if [ ! -f "$BC" ] || grep -q "YOUR_SUPABASE_URL\|YOUR_SUPABASE_ANON_KEY" "$BC"; then
+            echo "::error::BuildConfig still contains placeholder Supabase values! Aborting artifact upload."
+            exit 1
+          fi
+          echo "Verified: Real SUPABASE_URL and SUPABASE_ANON_KEY are compiled into Release APK."
+
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TempMail-Secure-Release-APK
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
