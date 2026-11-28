@@ -154,21 +154,21 @@ class MailRepository(
     }
 
     private suspend fun getAuthHeader(config: SupabaseConfig): String {
+        val expiresAt = sharedPrefs.getLong("supabase_token_expires_at", 0L)
+        val now = System.currentTimeMillis()
+        val isNotExpired = expiresAt == 0L || now < expiresAt
+
         val memoryToken = inMemoryAccessToken
-        if (!memoryToken.isNullOrBlank()) {
+        if (!memoryToken.isNullOrBlank() && isNotExpired) {
             return "Bearer $memoryToken"
         }
 
         val storedToken = SecurePrefsHelper.getDecryptedString(sharedPrefs, "supabase_access_token")
             ?: sharedPrefs.getString("supabase_access_token", null)?.takeUnless { it.startsWith("enc_v1:") }
 
-        if (!storedToken.isNullOrBlank()) {
+        if (!storedToken.isNullOrBlank() && isNotExpired) {
             inMemoryAccessToken = storedToken
-            val expiresAt = sharedPrefs.getLong("supabase_token_expires_at", 0L)
-            val now = System.currentTimeMillis()
-            if (expiresAt == 0L || now < expiresAt) {
-                return "Bearer $storedToken"
-            }
+            return "Bearer $storedToken"
         }
 
         val refreshToken = inMemoryRefreshToken
@@ -188,13 +188,19 @@ class MailRepository(
                     if (!body?.accessToken.isNullOrBlank()) {
                         return "Bearer ${body!!.accessToken}"
                     }
+                } else if (refreshRes.code() in listOf(400, 401, 403)) {
+                    clearAuthSession()
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Token refresh failed: ${e.localizedMessage}")
             }
         }
 
-        return if (!storedToken.isNullOrBlank()) "Bearer $storedToken" else "Bearer ${config.anonKey}"
+        // Never send an expired JWT to PostgREST; fall back cleanly to anonKey
+        if (!isNotExpired) {
+            inMemoryAccessToken = null
+        }
+        return if (!storedToken.isNullOrBlank() && isNotExpired) "Bearer $storedToken" else "Bearer ${config.anonKey}"
     }
 
     private fun createApi(config: SupabaseConfig): SupabaseApi =

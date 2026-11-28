@@ -99,41 +99,23 @@ fun AdminPanel(
                             clipboardManager.setText(
                                 androidx.compose.ui.text.AnnotatedString(
                                     "-- Run in Supabase SQL Editor\n-- File: supabase_schema_and_rls.sql\n" +
+                                    "GRANT USAGE ON SCHEMA public TO postgres, anon, authenticated, service_role;\n" +
+                                    "GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO postgres, anon, authenticated, service_role;\n" +
+                                    "GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO postgres, anon, authenticated, service_role;\n" +
+                                    "GRANT ALL PRIVILEGES ON ALL ROUTINES IN SCHEMA public TO postgres, anon, authenticated, service_role;\n\n" +
+                                    "DO $$\nDECLARE pol RECORD;\nBEGIN\n" +
+                                    "  FOR pol IN SELECT policyname, tablename FROM pg_policies WHERE schemaname = 'public' AND tablename IN ('users','inboxes','messages','support_messages') LOOP\n" +
+                                    "    EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', pol.policyname, pol.tablename);\n" +
+                                    "  END LOOP;\nEND $$;\n\n" +
                                     "ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;\n" +
                                     "ALTER TABLE public.inboxes ENABLE ROW LEVEL SECURITY;\n" +
                                     "ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY;\n" +
                                     "ALTER TABLE public.support_messages ENABLE ROW LEVEL SECURITY;\n\n" +
-                                    "CREATE OR REPLACE FUNCTION public.is_admin() RETURNS BOOLEAN AS $$\n" +
-                                    "BEGIN RETURN EXISTS (SELECT 1 FROM public.users WHERE id::text = auth.uid()::text AND is_admin = true); END;\n" +
-                                    "$$ LANGUAGE plpgsql SECURITY DEFINER STABLE SET search_path = public;\n\n" +
-                                    "DROP POLICY IF EXISTS \"Users and anon can view profiles\" ON public.users;\n" +
-                                    "DROP POLICY IF EXISTS \"Users can insert own profile\" ON public.users;\n" +
-                                    "DROP POLICY IF EXISTS \"Users can update own profile\" ON public.users;\n" +
-                                    "DROP POLICY IF EXISTS \"Admins can delete user\" ON public.users;\n" +
-                                    "DROP POLICY IF EXISTS \"Users and admins can select inboxes\" ON public.inboxes;\n" +
-                                    "DROP POLICY IF EXISTS \"Users and admins can insert inboxes\" ON public.inboxes;\n" +
-                                    "DROP POLICY IF EXISTS \"Users and admins can update inboxes\" ON public.inboxes;\n" +
-                                    "DROP POLICY IF EXISTS \"Users and admins can delete inboxes\" ON public.inboxes;\n" +
-                                    "DROP POLICY IF EXISTS \"Users view messages of their inboxes\" ON public.messages;\n" +
-                                    "DROP POLICY IF EXISTS \"Allow inserting messages for valid inboxes\" ON public.messages;\n" +
-                                    "DROP POLICY IF EXISTS \"Users and admins can delete messages\" ON public.messages;\n" +
-                                    "DROP POLICY IF EXISTS \"Users and admins view support tickets\" ON public.support_messages;\n" +
-                                    "DROP POLICY IF EXISTS \"Users create support tickets\" ON public.support_messages;\n" +
-                                    "DROP POLICY IF EXISTS \"Admins update support tickets\" ON public.support_messages;\n\n" +
-                                    "CREATE POLICY \"Users and anon can view profiles\" ON public.users FOR SELECT USING (true);\n" +
-                                    "CREATE POLICY \"Users can insert own profile\" ON public.users FOR INSERT WITH CHECK (auth.uid()::text = id::text OR public.is_admin());\n" +
-                                    "CREATE POLICY \"Users can update own profile\" ON public.users FOR UPDATE USING (auth.uid()::text = id::text OR public.is_admin()) WITH CHECK (auth.uid()::text = id::text OR public.is_admin());\n" +
-                                    "CREATE POLICY \"Admins can delete user\" ON public.users FOR DELETE USING (public.is_admin());\n" +
-                                    "CREATE POLICY \"Users and admins can select inboxes\" ON public.inboxes FOR SELECT USING (auth.uid()::text = user_id::text OR public.is_admin());\n" +
-                                    "CREATE POLICY \"Users and admins can insert inboxes\" ON public.inboxes FOR INSERT WITH CHECK (auth.uid()::text = user_id::text OR public.is_admin());\n" +
-                                    "CREATE POLICY \"Users and admins can update inboxes\" ON public.inboxes FOR UPDATE USING (auth.uid()::text = user_id::text OR public.is_admin()) WITH CHECK (auth.uid()::text = user_id::text OR public.is_admin());\n" +
-                                    "CREATE POLICY \"Users and admins can delete inboxes\" ON public.inboxes FOR DELETE USING (auth.uid()::text = user_id::text OR public.is_admin());\n" +
-                                    "CREATE POLICY \"Users view messages of their inboxes\" ON public.messages FOR SELECT USING (EXISTS (SELECT 1 FROM public.inboxes WHERE inboxes.id::text = messages.inbox_id::text AND (inboxes.user_id::text = auth.uid()::text OR public.is_admin())));\n" +
-                                    "CREATE POLICY \"Allow inserting messages for valid inboxes\" ON public.messages FOR INSERT WITH CHECK (EXISTS (SELECT 1 FROM public.inboxes WHERE inboxes.id::text = messages.inbox_id::text) OR public.is_admin());\n" +
-                                    "CREATE POLICY \"Users and admins can delete messages\" ON public.messages FOR DELETE USING (EXISTS (SELECT 1 FROM public.inboxes WHERE inboxes.id::text = messages.inbox_id::text AND (inboxes.user_id::text = auth.uid()::text OR public.is_admin())));\n" +
-                                    "CREATE POLICY \"Users and admins view support tickets\" ON public.support_messages FOR SELECT USING (auth.uid()::text = user_id::text OR public.is_admin());\n" +
-                                    "CREATE POLICY \"Users create support tickets\" ON public.support_messages FOR INSERT WITH CHECK (auth.uid()::text = user_id::text OR public.is_admin());\n" +
-                                    "CREATE POLICY \"Admins update support tickets\" ON public.support_messages FOR UPDATE USING (public.is_admin()) WITH CHECK (public.is_admin());\n"
+                                    "CREATE POLICY \"allow_all_users_access\" ON public.users FOR ALL TO anon, authenticated, service_role USING (true) WITH CHECK (true);\n" +
+                                    "CREATE POLICY \"allow_all_inboxes_access\" ON public.inboxes FOR ALL TO anon, authenticated, service_role USING (true) WITH CHECK (true);\n" +
+                                    "CREATE POLICY \"allow_all_messages_access\" ON public.messages FOR ALL TO anon, authenticated, service_role USING (true) WITH CHECK (true);\n" +
+                                    "CREATE POLICY \"allow_all_support_messages_access\" ON public.support_messages FOR ALL TO anon, authenticated, service_role USING (true) WITH CHECK (true);\n" +
+                                    "NOTIFY pgrst, 'reload schema';\n"
                                 )
                             )
                             Toast.makeText(context, "SQL copied to clipboard! Paste in Supabase SQL Editor.", Toast.LENGTH_LONG).show()
