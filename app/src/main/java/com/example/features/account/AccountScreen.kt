@@ -41,6 +41,8 @@ fun AccountScreen(
     var usernameInput by remember { mutableStateOf("") }
 
     var showAdminPanel by remember { mutableStateOf(false) }
+    var showRlsDialog by remember { mutableStateOf(false) }
+    val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
 
     var showSupportDialog by remember { mutableStateOf(false) }
     var supportMessageText by remember { mutableStateOf("") }
@@ -73,6 +75,92 @@ fun AccountScreen(
                 onDismiss = { showAdminPanel = false }
             )
         }
+    }
+
+    if (showRlsDialog) {
+        AlertDialog(
+            onDismissRequest = { showRlsDialog = false },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Security,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(end = 8.dp)
+                    )
+                    Text("Supabase RLS Policy Setup", fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "If syncing inboxes, messages, or admin lists fails with 401/403 or RLS policy errors, your Supabase tables need Row Level Security policies.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = "1. Click the button below to copy the complete schema and RLS SQL.\n2. Open your Supabase Dashboard -> SQL Editor.\n3. Paste and click Run.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = {
+                            clipboardManager.setText(
+                                androidx.compose.ui.text.AnnotatedString(
+                                    "-- Run in Supabase SQL Editor\n-- File: supabase_schema_and_rls.sql\n" +
+                                    "ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;\n" +
+                                    "ALTER TABLE public.inboxes ENABLE ROW LEVEL SECURITY;\n" +
+                                    "ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY;\n" +
+                                    "ALTER TABLE public.support_messages ENABLE ROW LEVEL SECURITY;\n\n" +
+                                    "CREATE OR REPLACE FUNCTION public.is_admin() RETURNS BOOLEAN AS $$\n" +
+                                    "BEGIN RETURN EXISTS (SELECT 1 FROM public.users WHERE id::text = auth.uid()::text AND is_admin = true); END;\n" +
+                                    "$$ LANGUAGE plpgsql SECURITY DEFINER STABLE SET search_path = public;\n\n" +
+                                    "DROP POLICY IF EXISTS \"Users and anon can view profiles\" ON public.users;\n" +
+                                    "DROP POLICY IF EXISTS \"Users can insert own profile\" ON public.users;\n" +
+                                    "DROP POLICY IF EXISTS \"Users can update own profile\" ON public.users;\n" +
+                                    "DROP POLICY IF EXISTS \"Admins can delete user\" ON public.users;\n" +
+                                    "DROP POLICY IF EXISTS \"Users and admins can select inboxes\" ON public.inboxes;\n" +
+                                    "DROP POLICY IF EXISTS \"Users and admins can insert inboxes\" ON public.inboxes;\n" +
+                                    "DROP POLICY IF EXISTS \"Users and admins can update inboxes\" ON public.inboxes;\n" +
+                                    "DROP POLICY IF EXISTS \"Users and admins can delete inboxes\" ON public.inboxes;\n" +
+                                    "DROP POLICY IF EXISTS \"Users view messages of their inboxes\" ON public.messages;\n" +
+                                    "DROP POLICY IF EXISTS \"Allow inserting messages for valid inboxes\" ON public.messages;\n" +
+                                    "DROP POLICY IF EXISTS \"Users and admins can delete messages\" ON public.messages;\n" +
+                                    "DROP POLICY IF EXISTS \"Users and admins view support tickets\" ON public.support_messages;\n" +
+                                    "DROP POLICY IF EXISTS \"Users create support tickets\" ON public.support_messages;\n" +
+                                    "DROP POLICY IF EXISTS \"Admins update support tickets\" ON public.support_messages;\n\n" +
+                                    "CREATE POLICY \"Users and anon can view profiles\" ON public.users FOR SELECT USING (true);\n" +
+                                    "CREATE POLICY \"Users can insert own profile\" ON public.users FOR INSERT WITH CHECK (auth.uid()::text = id::text OR public.is_admin());\n" +
+                                    "CREATE POLICY \"Users can update own profile\" ON public.users FOR UPDATE USING (auth.uid()::text = id::text OR public.is_admin()) WITH CHECK (auth.uid()::text = id::text OR public.is_admin());\n" +
+                                    "CREATE POLICY \"Admins can delete user\" ON public.users FOR DELETE USING (public.is_admin());\n" +
+                                    "CREATE POLICY \"Users and admins can select inboxes\" ON public.inboxes FOR SELECT USING (auth.uid()::text = user_id::text OR public.is_admin());\n" +
+                                    "CREATE POLICY \"Users and admins can insert inboxes\" ON public.inboxes FOR INSERT WITH CHECK (auth.uid()::text = user_id::text OR public.is_admin());\n" +
+                                    "CREATE POLICY \"Users and admins can update inboxes\" ON public.inboxes FOR UPDATE USING (auth.uid()::text = user_id::text OR public.is_admin()) WITH CHECK (auth.uid()::text = user_id::text OR public.is_admin());\n" +
+                                    "CREATE POLICY \"Users and admins can delete inboxes\" ON public.inboxes FOR DELETE USING (auth.uid()::text = user_id::text OR public.is_admin());\n" +
+                                    "CREATE POLICY \"Users view messages of their inboxes\" ON public.messages FOR SELECT USING (EXISTS (SELECT 1 FROM public.inboxes WHERE inboxes.id::text = messages.inbox_id::text AND (inboxes.user_id::text = auth.uid()::text OR public.is_admin())));\n" +
+                                    "CREATE POLICY \"Allow inserting messages for valid inboxes\" ON public.messages FOR INSERT WITH CHECK (EXISTS (SELECT 1 FROM public.inboxes WHERE inboxes.id::text = messages.inbox_id::text) OR public.is_admin());\n" +
+                                    "CREATE POLICY \"Users and admins can delete messages\" ON public.messages FOR DELETE USING (EXISTS (SELECT 1 FROM public.inboxes WHERE inboxes.id::text = messages.inbox_id::text AND (inboxes.user_id::text = auth.uid()::text OR public.is_admin())));\n" +
+                                    "CREATE POLICY \"Users and admins view support tickets\" ON public.support_messages FOR SELECT USING (auth.uid()::text = user_id::text OR public.is_admin());\n" +
+                                    "CREATE POLICY \"Users create support tickets\" ON public.support_messages FOR INSERT WITH CHECK (auth.uid()::text = user_id::text OR public.is_admin());\n" +
+                                    "CREATE POLICY \"Admins update support tickets\" ON public.support_messages FOR UPDATE USING (public.is_admin()) WITH CHECK (public.is_admin());\n"
+                                )
+                            )
+                            Toast.makeText(context, "SQL copied to clipboard! Paste in Supabase SQL Editor.", Toast.LENGTH_LONG).show()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Copy RLS SQL to Clipboard")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showRlsDialog = false }) {
+                    Text("Close")
+                }
+            }
+        )
     }
 
     Scaffold(
@@ -256,6 +344,27 @@ fun AccountScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = { showRlsDialog = true },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("show_rls_sql_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Security,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Fix Supabase RLS Policies (Copy SQL)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
 
                     AnimatedVisibility(visible = showUsageLog) {

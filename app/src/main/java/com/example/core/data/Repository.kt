@@ -35,6 +35,12 @@ class MailRepository(
     private val supportMessageDao = database.supportMessageDao()
     private val secureRandom = SecureRandom()
 
+    @Volatile
+    private var inMemoryAccessToken: String? = null
+
+    @Volatile
+    private var inMemoryRefreshToken: String? = null
+
     companion object {
         private const val TAG = "MailRepository"
         private const val PAGE_SIZE = 25
@@ -112,10 +118,12 @@ class MailRepository(
         sharedPrefs.edit().putBoolean("auto_sync_paused", paused).apply()
     }
 
-    // --- Session JWT Management (Android Keystore AES-256-GCM encrypted at rest) ---
+    // --- Session JWT Management (In-Memory + Android Keystore fallback) ---
     private fun saveAuthSession(auth: SupabaseAuthResponse?) {
         val token = auth?.accessToken
         if (token.isNullOrBlank()) return
+        inMemoryAccessToken = token
+        inMemoryRefreshToken = auth.refreshToken ?: ""
         val expiresInSec = auth.expiresIn ?: 3600L
         val expiresAtMs = System.currentTimeMillis() + ((expiresInSec - 60L).coerceAtLeast(60L) * 1000L)
         sharedPrefs.edit()
@@ -127,6 +135,7 @@ class MailRepository(
 
     private fun saveAccessTokenOnly(accessToken: String) {
         if (accessToken.isBlank()) return
+        inMemoryAccessToken = accessToken
         val expiresAtMs = System.currentTimeMillis() + (55 * 60 * 1000L)
         sharedPrefs.edit()
             .putString("supabase_access_token", SecurePrefsHelper.encrypt(accessToken))
@@ -135,6 +144,8 @@ class MailRepository(
     }
 
     private fun clearAuthSession() {
+        inMemoryAccessToken = null
+        inMemoryRefreshToken = null
         sharedPrefs.edit()
             .remove("supabase_access_token")
             .remove("supabase_refresh_token")
@@ -143,15 +154,27 @@ class MailRepository(
     }
 
     private suspend fun getAuthHeader(config: SupabaseConfig): String {
-        val storedToken = SecurePrefsHelper.getDecryptedString(sharedPrefs, "supabase_access_token")
-        val expiresAt = sharedPrefs.getLong("supabase_token_expires_at", 0L)
-        val now = System.currentTimeMillis()
-
-        if (!storedToken.isNullOrBlank() && now < expiresAt) {
-            return "Bearer $storedToken"
+        val memoryToken = inMemoryAccessToken
+        if (!memoryToken.isNullOrBlank()) {
+            return "Bearer $memoryToken"
         }
 
-        val refreshToken = SecurePrefsHelper.getDecryptedString(sharedPrefs, "supabase_refresh_token")
+        val storedToken = SecurePrefsHelper.getDecryptedString(sharedPrefs, "supabase_access_token")
+            ?: sharedPrefs.getString("supabase_access_token", null)?.takeUnless { it.startsWith("enc_v1:") }
+
+        if (!storedToken.isNullOrBlank()) {
+            inMemoryAccessToken = storedToken
+            val expiresAt = sharedPrefs.getLong("supabase_token_expires_at", 0L)
+            val now = System.currentTimeMillis()
+            if (expiresAt == 0L || now < expiresAt) {
+                return "Bearer $storedToken"
+            }
+        }
+
+        val refreshToken = inMemoryRefreshToken
+            ?: SecurePrefsHelper.getDecryptedString(sharedPrefs, "supabase_refresh_token")
+            ?: sharedPrefs.getString("supabase_refresh_token", null)?.takeUnless { it.startsWith("enc_v1:") }
+
         if (!refreshToken.isNullOrBlank() && !EgressMonitor.isCircuitOpen()) {
             try {
                 val api = SupabaseApi.createService(config.url, context)
@@ -1000,8 +1023,7 @@ class MailRepository(
                         inbox = updatedInbox,
                         apiKey = config.anonKey,
                         authHeader = bearer,
-                        prefer = "resolution=merge-duplicates,return=representation",
-                        onConflict = "email_address"
+                        prefer = "return=representation"
                     )
                     if (response.isSuccessful) {
                         lastInboxGenerationMs = System.currentTimeMillis()
@@ -1011,7 +1033,7 @@ class MailRepository(
                     } else {
                         val errorMsg = response.errorBody()?.string() ?: ""
                         handleSupabaseError(response.code(), errorMsg)
-                        return@withContext Result.failure(Exception("Could not create mailbox on server (${response.code()})."))
+                        return@withContext Result.failure(Exception("Could not create mailbox on server (${response.code()}). Check RLS policies."))
                     }
                 } catch (e: Exception) {
                     handleSupabaseException(e)
@@ -1037,7 +1059,8 @@ class MailRepository(
 
         try {
             val api = createApi(config)
-            val latestTs = if (force) null else inboxDao.getLatestCreatedAtForUser(userId)
+            val localInboxes = inboxDao.getInboxesForUserLocal(userId)
+            val latestTs = if (force || localInboxes.isEmpty()) null else inboxDao.getLatestCreatedAtForUser(userId)
             val remoteInboxes = api.getInboxes(
                 userIdFilter = "eq.${HtmlUtils.sanitizePostgrestValue(userId)}",
                 apiKey = config.anonKey,
@@ -1051,6 +1074,9 @@ class MailRepository(
         } catch (e: Exception) {
             if (e !is CircuitOpenException) {
                 Log.w(TAG, "Failed to sync inboxes: ${e.localizedMessage}")
+                if (e is retrofit2.HttpException) {
+                    handleSupabaseError(e.code(), e.response()?.errorBody()?.string() ?: "")
+                }
             }
         } finally {
             inFlightRequests.remove(syncKey)
@@ -1101,7 +1127,8 @@ class MailRepository(
 
         try {
             val api = createApi(config)
-            val latestTs = messageDao.getLatestCreatedAtForInbox(inboxId)
+            val localCount = messageDao.getMessageIdsForInbox(inboxId).size
+            val latestTs = if (force || localCount == 0) null else messageDao.getLatestCreatedAtForInbox(inboxId)
             val remoteSummaries = api.getMessageSummaries(
                 inboxIdFilter = "eq.${HtmlUtils.sanitizePostgrestValue(inboxId)}",
                 apiKey = config.anonKey,
@@ -1118,6 +1145,9 @@ class MailRepository(
         } catch (e: Exception) {
             if (e !is CircuitOpenException) {
                 Log.w(TAG, "Failed to sync message summaries: ${e.localizedMessage}")
+                if (e is retrofit2.HttpException) {
+                    handleSupabaseError(e.code(), e.response()?.errorBody()?.string() ?: "")
+                }
             }
             return@withContext 0
         } finally {
@@ -1224,6 +1254,9 @@ class MailRepository(
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Admin user search fallback: ${e.localizedMessage}")
+                if (e is retrofit2.HttpException) {
+                    handleSupabaseError(e.code(), e.response()?.errorBody()?.string() ?: "")
+                }
             }
         }
 
@@ -1353,6 +1386,9 @@ class MailRepository(
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to fetch global inboxes page $page: ${e.localizedMessage}")
+                if (e is retrofit2.HttpException) {
+                    handleSupabaseError(e.code(), e.response()?.errorBody()?.string() ?: "")
+                }
             }
         }
         return@withContext emptyList()
@@ -1373,6 +1409,9 @@ class MailRepository(
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to fetch global messages page $page: ${e.localizedMessage}")
+                if (e is retrofit2.HttpException) {
+                    handleSupabaseError(e.code(), e.response()?.errorBody()?.string() ?: "")
+                }
             }
         }
         return@withContext emptyList()

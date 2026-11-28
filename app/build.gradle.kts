@@ -95,11 +95,16 @@ android {
     create("release") {
       val envKsPath = System.getenv("KEYSTORE_PATH")
       val envKsFile = System.getenv("KEYSTORE_FILE")
+      val hasCustomUploadKey = file("${rootDir}/app/upload-key.jks").exists() || 
+                               file("${rootDir}/my-upload-key.jks").exists() || 
+                               !envKsPath.isNullOrBlank() || 
+                               !envKsFile.isNullOrBlank()
       val keystorePath = when {
         !envKsPath.isNullOrBlank() -> envKsPath
         !envKsFile.isNullOrBlank() -> if (file(envKsFile).isAbsolute) envKsFile else "${rootDir}/$envKsFile"
         file("${rootDir}/app/upload-key.jks").exists() -> "${rootDir}/app/upload-key.jks"
-        else -> "${rootDir}/my-upload-key.jks"
+        file("${rootDir}/my-upload-key.jks").exists() -> "${rootDir}/my-upload-key.jks"
+        else -> "${rootDir}/debug.keystore"
       }
       storeFile = file(keystorePath)
       
@@ -107,7 +112,11 @@ android {
       storePassword = if (!storePwd.isNullOrBlank()) storePwd else "android"
       
       val keyAliasEnv = System.getenv("KEY_ALIAS") ?: System.getenv("ALIAS") ?: System.getenv("RELEASE_KEY_ALIAS")
-      keyAlias = if (!keyAliasEnv.isNullOrBlank()) keyAliasEnv else "upload"
+      keyAlias = when {
+        !keyAliasEnv.isNullOrBlank() -> keyAliasEnv
+        hasCustomUploadKey -> "upload"
+        else -> "androiddebugkey"
+      }
       
       val keyPwd = System.getenv("KEY_PASSWORD") ?: System.getenv("RELEASE_KEY_PASSWORD")
       keyPassword = if (!keyPwd.isNullOrBlank()) keyPwd else "android"
