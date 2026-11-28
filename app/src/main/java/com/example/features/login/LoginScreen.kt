@@ -108,7 +108,7 @@ fun LoginScreen(
     }
 
     fun triggerGoogleAuth(isRegister: Boolean) {
-        val webClientId = if (config.googleClientId.isNotBlank()) config.googleClientId else "1069473525766-41ph37euchuq5accjc0j5pd6jebu2lam.apps.googleusercontent.com"
+        val webClientId = if (config.googleClientId.isNotBlank()) config.googleClientId else com.example.BuildConfig.GOOGLE_CLIENT_ID
         val credentialManager = androidx.credentials.CredentialManager.create(context)
         
         val googleIdOption = com.google.android.libraries.identity.googleid.GetGoogleIdOption.Builder()
@@ -124,7 +124,9 @@ fun LoginScreen(
         isWorking = true
         coroutineScope.launch {
             try {
-                android.util.Log.i("GoogleAuth", "Starting native Google Sign-In sheet with ID: $webClientId")
+                if (com.example.BuildConfig.DEBUG) {
+                    android.util.Log.d("GoogleAuth", "Starting native Google Sign-In sheet")
+                }
                 val result = credentialManager.getCredential(
                     context = context,
                     request = request
@@ -159,7 +161,9 @@ fun LoginScreen(
                 }
             } catch (e: Exception) {
                 val errMsg = e.localizedMessage ?: ""
-                android.util.Log.e("GoogleAuth", "Google Sign-In native sheet failed: $errMsg", e)
+                if (com.example.BuildConfig.DEBUG) {
+                    android.util.Log.e("GoogleAuth", "Google Sign-In native sheet failed: $errMsg", e)
+                }
                 
                 if (e is androidx.credentials.exceptions.GetCredentialCancellationException || 
                     errMsg.contains("CancellationException", ignoreCase = true) || 
@@ -168,7 +172,9 @@ fun LoginScreen(
                     Toast.makeText(context, "Google Sign-In cancelled", Toast.LENGTH_SHORT).show()
                 } else {
                     // Automatically transition to Google Web Sign-In Fallback seamlessly
-                    android.util.Log.i("GoogleAuth", "Transitioning to system browser sign-in fallback...")
+                    if (com.example.BuildConfig.DEBUG) {
+                        android.util.Log.d("GoogleAuth", "Transitioning to system browser sign-in fallback...")
+                    }
                     Toast.makeText(context, "Opening browser sign-in fallback...", Toast.LENGTH_LONG).show()
                     
                     viewModel.setOAuthIsRegister(isRegister)
@@ -1674,10 +1680,35 @@ fun GoogleWebViewDialog(
                                 settings.apply {
                                     javaScriptEnabled = true
                                     domStorageEnabled = true
+                                    allowFileAccess = false
+                                    allowContentAccess = false
                                     useWideViewPort = true
                                     loadWithOverviewMode = true
-                                    // Set clean mobile user agent so Google login pages don't block OAuth webviews
-                                    userAgentString = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Mobile Safari/537.36"
+                                }
+
+                                val allowedHost = try {
+                                    android.net.Uri.parse(supabaseUrl).host ?: ""
+                                } catch (_: Exception) {
+                                    ""
+                                }
+
+                                fun extractTrustedToken(rawUrl: String): String? {
+                                    val parsed = try {
+                                        android.net.Uri.parse(rawUrl)
+                                    } catch (_: Exception) {
+                                        return null
+                                    }
+                                    val isTrustedCallback =
+                                        (parsed.scheme == "supabase-mail" && parsed.host == "callback") ||
+                                            (parsed.scheme == "https" && allowedHost.isNotBlank() && parsed.host == allowedHost)
+                                    if (!isTrustedCallback) return null
+                                    val fragment = parsed.fragment ?: return null
+                                    if (!fragment.contains("access_token=")) return null
+                                    val params = fragment.split("&").associate {
+                                        val parts = it.split("=")
+                                        if (parts.size >= 2) parts[0] to parts[1] else "" to ""
+                                    }
+                                    return params["access_token"]?.takeIf { it.isNotBlank() }
                                 }
                                 
                                 webViewClient = object : android.webkit.WebViewClient() {
@@ -1689,47 +1720,26 @@ fun GoogleWebViewDialog(
                                     override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
                                         super.onPageFinished(view, url)
                                         isLoading = false
-                                        
-                                        url?.let { currentUrl ->
-                                            if (currentUrl.contains("access_token=")) {
-                                                val fragment = currentUrl.substringAfter("#", "")
-                                                if (fragment.isNotBlank()) {
-                                                    val params = fragment.split("&").associate {
-                                                        val parts = it.split("=")
-                                                        if (parts.size >= 2) parts[0] to parts[1] else "" to ""
-                                                    }
-                                                    val token = params["access_token"]
-                                                    if (!token.isNullOrBlank()) {
-                                                        onTokenReceived(token)
-                                                        onDismiss()
-                                                    }
-                                                }
-                                            }
+                                        val token = url?.let { extractTrustedToken(it) }
+                                        if (!token.isNullOrBlank()) {
+                                            onTokenReceived(token)
+                                            onDismiss()
                                         }
                                     }
                                     
                                     override fun shouldOverrideUrlLoading(view: android.webkit.WebView?, request: android.webkit.WebResourceRequest?): Boolean {
                                         val requestUrl = request?.url?.toString() ?: ""
-                                        if (requestUrl.contains("access_token=")) {
-                                            val fragment = requestUrl.substringAfter("#", "")
-                                            if (fragment.isNotBlank()) {
-                                                val params = fragment.split("&").associate {
-                                                    val parts = it.split("=")
-                                                    if (parts.size >= 2) parts[0] to parts[1] else "" to ""
-                                                }
-                                                val token = params["access_token"]
-                                                if (!token.isNullOrBlank()) {
-                                                    onTokenReceived(token)
-                                                    onDismiss()
-                                                    return true
-                                                }
-                                            }
+                                        val token = extractTrustedToken(requestUrl)
+                                        if (!token.isNullOrBlank()) {
+                                            onTokenReceived(token)
+                                            onDismiss()
+                                            return true
                                         }
                                         return false
                                     }
                                 }
                                 
-                                val authUrl = "${if (supabaseUrl.endsWith("/")) supabaseUrl else "$supabaseUrl/"}auth/v1/authorize?provider=google"
+                                val authUrl = "${if (supabaseUrl.endsWith("/")) supabaseUrl else "$supabaseUrl/"}auth/v1/authorize?provider=google&redirect_to=supabase-mail://callback"
                                 loadUrl(authUrl)
                             }
                         },

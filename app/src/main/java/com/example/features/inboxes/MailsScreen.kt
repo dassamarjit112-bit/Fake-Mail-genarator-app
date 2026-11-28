@@ -211,7 +211,6 @@ fun MailsScreen(
                                     .clickable {
                                         viewModel.selectInbox(inbox)
                                         viewModel.setCurrentTabIndex(1) // Switch to Messages tab
-                                        viewModel.refreshInboxMessages() // Dynamic sync
                                         showEmailPopup = false
                                         AppSoundPlayer.playTap()
                                         Toast.makeText(context, "Opened ${inbox.emailAddress}", Toast.LENGTH_SHORT).show()
@@ -665,9 +664,18 @@ fun MailsScreen(
 
                         Button(
                             onClick = {
-                                viewModel.generateNewEmail(null)
-                                AppSoundPlayer.playSuccess()
-                                Toast.makeText(context, "New Temporary Mail generated!", Toast.LENGTH_SHORT).show()
+                                viewModel.generateNewEmail(null) { result ->
+                                    result.fold(
+                                        onSuccess = {
+                                            AppSoundPlayer.playSuccess()
+                                            Toast.makeText(context, "New Temporary Mail generated!", Toast.LENGTH_SHORT).show()
+                                        },
+                                        onFailure = { err ->
+                                            AppSoundPlayer.playDelete()
+                                            Toast.makeText(context, err.localizedMessage ?: "Failed to generate mail", Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                }
                             },
                             enabled = !isRefreshing,
                             colors = ButtonDefaults.buttonColors(

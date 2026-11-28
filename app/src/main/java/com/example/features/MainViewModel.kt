@@ -5,12 +5,13 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.data.*
-import kotlinx.coroutines.Delay
+import com.example.core.network.EgressMonitor
+import com.example.core.network.EgressStats
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.async
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -21,13 +22,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val activeUser: StateFlow<UserEntity?> = repository.activeUserFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    // Selected Inbox state
     private val _activeInbox = MutableStateFlow<InboxEntity?>(null)
     val activeInbox: StateFlow<InboxEntity?> = _activeInbox.asStateFlow()
 
-    // Navigation Tab state
     private val _currentTabIndex = MutableStateFlow(0)
     val currentTabIndex: StateFlow<Int> = _currentTabIndex.asStateFlow()
+
+    private val _isAppInForeground = MutableStateFlow(true)
+    val isAppInForeground: StateFlow<Boolean> = _isAppInForeground.asStateFlow()
+
+    // Egress monitoring & user-controlled sync pause
+    val egressStats: StateFlow<EgressStats> = EgressMonitor.stats
+
+    private val _isAutoSyncPaused = MutableStateFlow(repository.isAutoSyncPaused())
+    val isAutoSyncPaused: StateFlow<Boolean> = _isAutoSyncPaused.asStateFlow()
+
+    // On-demand email detail body state (avoids downloading html_content in list/poll queries)
+    private val _selectedMessageDetail = MutableStateFlow<MessageEntity?>(null)
+    val selectedMessageDetail: StateFlow<MessageEntity?> = _selectedMessageDetail.asStateFlow()
+
+    private val _isLoadingMessageBody = MutableStateFlow(false)
+    val isLoadingMessageBody: StateFlow<Boolean> = _isLoadingMessageBody.asStateFlow()
+
+    fun setAppInForeground(inForeground: Boolean) {
+        _isAppInForeground.value = inForeground
+    }
+
+    fun toggleAutoSyncPaused() {
+        val next = !_isAutoSyncPaused.value
+        repository.setAutoSyncPaused(next)
+        _isAutoSyncPaused.value = next
+    }
+
+    fun resumeSupabaseNow() {
+        EgressMonitor.resetCircuitBreaker()
+        if (_isAutoSyncPaused.value) {
+            repository.setAutoSyncPaused(false)
+            _isAutoSyncPaused.value = false
+        }
+    }
+
+    fun resetEgressStats() {
+        EgressMonitor.resetStats()
+    }
 
     fun setCurrentTabIndex(index: Int) {
         _currentTabIndex.value = index
@@ -35,27 +72,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Dynamic inbox list derived from the active user ID
     val inboxes: StateFlow<List<InboxEntity>> = activeUser
+        .distinctUntilChangedBy { it?.id }
         .flatMapLatest { user ->
-            if (user != null) {
-                repository.getInboxesForUser(user.id)
-            } else {
-                flowOf(emptyList())
-            }
+            if (user != null) repository.getInboxesForUser(user.id) else flowOf(emptyList())
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Dynamic messages list derived from the selected active inbox
     val messages: StateFlow<List<MessageEntity>> = _activeInbox
+        .distinctUntilChangedBy { it?.id }
         .flatMapLatest { inbox ->
-            if (inbox != null) {
-                repository.getMessagesForInbox(inbox.id)
-            } else {
-                flowOf(emptyList())
-            }
+            if (inbox != null) repository.getMessagesForInbox(inbox.id) else flowOf(emptyList())
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Total messages count for active user's inboxes
     val totalMessagesCount: StateFlow<Int> = combine(inboxes, repository.getAllMessagesFlow()) { userInboxes, allMsgs ->
         val inboxIds = userInboxes.map { it.id }.toSet()
         allMsgs.count { it.inboxId in inboxIds }
@@ -64,40 +94,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val allMessagesList: StateFlow<List<MessageEntity>> = repository.getAllMessagesFlow()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Support messages state for active user
     val supportMessages: StateFlow<List<SupportMessageEntity>> = activeUser
+        .distinctUntilChangedBy { it?.id }
         .flatMapLatest { user ->
-            if (user != null) {
-                repository.getSupportMessagesForUser(user.id)
-            } else {
-                flowOf(emptyList())
-            }
+            if (user != null) repository.getSupportMessagesForUser(user.id) else flowOf(emptyList())
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Support messages state for Admin Panel
     val allSupportMessagesForAdmin: StateFlow<List<SupportMessageEntity>> = repository.getAllSupportMessages()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Supabase Connection Settings
     private val _supabaseConfig = MutableStateFlow(repository.getSupabaseConfig())
     val supabaseConfig: StateFlow<SupabaseConfig> = _supabaseConfig.asStateFlow()
 
-    // UI Loading states
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
-    // Auth checking state to prevent login flicker on startup
     private val _isAuthChecking = MutableStateFlow(true)
     val isAuthChecking: StateFlow<Boolean> = _isAuthChecking.asStateFlow()
 
-    // Real-time network connectivity state
     private val _isOnline = MutableStateFlow(com.example.core.utils.NetworkUtils.isNetworkAvailable(application))
     val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
 
-    // --- Dynamic Dark Mode State ---
     private val prefs = application.getSharedPreferences("temp_mail_prefs", Context.MODE_PRIVATE)
-    private val _isDarkMode = MutableStateFlow(prefs.getBoolean("dark_mode", true)) // Default to beautiful premium dark mode
+    private val _isDarkMode = MutableStateFlow(prefs.getBoolean("dark_mode", true))
     val isDarkMode: StateFlow<Boolean> = _isDarkMode.asStateFlow()
 
     fun toggleDarkMode() {
@@ -106,7 +126,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _isDarkMode.value = next
     }
 
-    // Admin Panel States
+    // Paginated Admin Panel States
     private val _globalUsers = MutableStateFlow<List<UserEntity>>(emptyList())
     val globalUsers: StateFlow<List<UserEntity>> = _globalUsers.asStateFlow()
 
@@ -116,11 +136,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _globalMessages = MutableStateFlow<List<MessageEntity>>(emptyList())
     val globalMessages: StateFlow<List<MessageEntity>> = _globalMessages.asStateFlow()
 
+    private val _hasMoreGlobalUsers = MutableStateFlow(false)
+    val hasMoreGlobalUsers: StateFlow<Boolean> = _hasMoreGlobalUsers.asStateFlow()
+
+    private val _hasMoreGlobalInboxes = MutableStateFlow(false)
+    val hasMoreGlobalInboxes: StateFlow<Boolean> = _hasMoreGlobalInboxes.asStateFlow()
+
+    private val _hasMoreGlobalMessages = MutableStateFlow(false)
+    val hasMoreGlobalMessages: StateFlow<Boolean> = _hasMoreGlobalMessages.asStateFlow()
+
+    private var usersPage = 0
+    private var inboxesPage = 0
+    private var messagesPage = 0
+    private var lastUserSearchQuery = ""
+    private var userSearchDebounceJob: Job? = null
+
     private var pollingJob: Job? = null
+    private var currentPollDelayMs: Long = BASE_POLL_INTERVAL_MS
     private var handledNotificationInboxId: String? = null
 
+    companion object {
+        private const val BASE_POLL_INTERVAL_MS = 45_000L // 45s when actively viewing Messages tab
+        private const val MAX_POLL_INTERVAL_MS = 180_000L // Backs off to 3 minutes when idle
+        private const val ADMIN_PAGE_SIZE = 25
+    }
+
     init {
-        // Register network connectivity listener
         val connectivityManager = application.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
         if (connectivityManager != null) {
             val request = android.net.NetworkRequest.Builder()
@@ -140,11 +181,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Run auto-login sequence
         viewModelScope.launch {
             repository.handleAutoLogin()
             _isAuthChecking.value = false
-            // Auto-select first inbox if available
             inboxes.collectLatest { list ->
                 if (_activeInbox.value == null && list.isNotEmpty()) {
                     _activeInbox.value = list.first()
@@ -152,43 +191,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Fetch remote messages whenever active inbox is updated
+        // Fetch incremental metadata-only summaries once whenever selected inbox ID changes
         viewModelScope.launch {
-            activeInbox.collectLatest { inbox ->
-                if (inbox != null && _isOnline.value) {
-                    repository.fetchMessagesForInbox(inbox.id)
-                }
-            }
-        }
-
-        // Fetch remote inboxes whenever active user is updated (auto-login, login, or registration)
-        viewModelScope.launch {
-            activeUser.collectLatest { user ->
-                if (user != null && _isOnline.value) {
-                    repository.fetchInboxes(user.id)
-                    if (user.isAdmin) {
-                        repository.fetchAllSupportMessages()
-                    } else {
-                        repository.fetchSupportMessages(user.id)
+            activeInbox
+                .distinctUntilChangedBy { it?.id }
+                .collectLatest { inbox ->
+                    if (inbox != null && _isOnline.value && !_isAutoSyncPaused.value) {
+                        repository.fetchMessagesForInbox(inbox.id)
                     }
                 }
-            }
         }
 
-        // Start automatic inbound mail sync and keep-alive polling loop
-        startBackgroundPollingLoop()
+        // Fetch user's inboxes once whenever active user ID changes (avoid eagerly fetching support tickets)
+        viewModelScope.launch {
+            activeUser
+                .distinctUntilChangedBy { it?.id }
+                .collectLatest { user ->
+                    if (user != null && _isOnline.value && !_isAutoSyncPaused.value) {
+                        repository.fetchInboxes(user.id)
+                    }
+                }
+        }
+
+        startAdaptiveForegroundPollingLoop()
     }
 
     fun handleNotificationIntent(inboxId: String) {
         if (handledNotificationInboxId == inboxId) return
         handledNotificationInboxId = inboxId
         viewModelScope.launch {
-            // Wait up to 5 seconds for inboxes to load
             for (i in 1..50) {
                 val target = inboxes.value.find { it.id == inboxId }
                 if (target != null) {
                     selectInbox(target)
-                    setCurrentTabIndex(1) // Open Messages tab
+                    setCurrentTabIndex(1)
                     break
                 }
                 delay(100)
@@ -196,36 +232,61 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // Selecting an inbox updates _activeInbox; its collector performs a single deduplicated sync
     fun selectInbox(inbox: InboxEntity) {
+        currentPollDelayMs = BASE_POLL_INTERVAL_MS
         _activeInbox.value = inbox
-        refreshInboxMessages()
     }
 
-    fun generateNewEmail(customAddress: String? = null) {
-        val user = activeUser.value ?: return
+    fun openMessage(message: MessageEntity) {
+        _selectedMessageDetail.value = message
+        if (!message.htmlContent.isNullOrEmpty()) {
+            _isLoadingMessageBody.value = false
+            return
+        }
         viewModelScope.launch {
-            _isRefreshing.value = true
-            val newInbox = repository.generateNewInbox(user.id, customAddress)
-            _activeInbox.value = newInbox
-            _isRefreshing.value = false
+            _isLoadingMessageBody.value = true
+            val loaded = repository.fetchMessageBodyIfNeeded(message.id)
+            if (_selectedMessageDetail.value?.id == message.id && loaded != null) {
+                _selectedMessageDetail.value = loaded
+            }
+            _isLoadingMessageBody.value = false
         }
     }
 
-    fun refreshInboxMessages() {
+    fun closeMessage() {
+        _selectedMessageDetail.value = null
+        _isLoadingMessageBody.value = false
+    }
+
+    fun generateNewEmail(
+        customAddress: String? = null,
+        onResult: (Result<InboxEntity>) -> Unit = {}
+    ) {
+        val user = activeUser.value ?: return
+        viewModelScope.launch {
+            _isRefreshing.value = true
+            val result = repository.generateNewInbox(user.id, customAddress)
+            result.onSuccess { newInbox ->
+                _activeInbox.value = newInbox
+            }
+            _isRefreshing.value = false
+            onResult(result)
+        }
+    }
+
+    fun refreshInboxMessages(force: Boolean = true) {
         val user = activeUser.value
         val inbox = _activeInbox.value
+        currentPollDelayMs = BASE_POLL_INTERVAL_MS
         viewModelScope.launch {
             _isRefreshing.value = true
             if (_isOnline.value) {
                 val d1 = async {
-                    if (user != null) {
-                        repository.fetchInboxes(user.id)
-                    }
+                    if (user != null) repository.fetchInboxes(user.id, force = force)
                 }
                 val d2 = async {
-                    if (inbox != null) {
-                        repository.fetchMessagesForInbox(inbox.id)
-                    }
+                    if (inbox != null) repository.fetchMessagesForInbox(inbox.id, force = force)
                 }
                 d1.await()
                 d2.await()
@@ -241,31 +302,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun syncUserProfile() {
+    fun syncUserProfile(force: Boolean = false) {
         val user = activeUser.value ?: return
         viewModelScope.launch {
-            repository.syncUserProfile(user.id)
+            repository.syncUserProfile(user.id, force = force)
         }
     }
 
     fun sendOtp(email: String, onResult: (Result<String?>) -> Unit) {
         viewModelScope.launch {
-            val result = repository.sendOtp(email)
-            onResult(result)
+            onResult(repository.sendOtp(email))
         }
     }
 
     fun verifyOtp(email: String, code: String, onResult: (Result<UserEntity>) -> Unit) {
         viewModelScope.launch {
-            val result = repository.verifyOtp(email, code)
-            onResult(result)
+            onResult(repository.verifyOtp(email, code))
         }
     }
 
     fun verifyOtpForReset(email: String, code: String, onResult: (Result<Boolean>) -> Unit) {
         viewModelScope.launch {
-            val result = repository.verifyOtpForReset(email, code)
-            onResult(result)
+            onResult(repository.verifyOtpForReset(email, code))
         }
     }
 
@@ -277,8 +335,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onResult: (Result<UserEntity>) -> Unit
     ) {
         viewModelScope.launch {
-            val result = repository.registerUser(email, username, password, otpCode)
-            onResult(result)
+            onResult(repository.registerUser(email, username, password, otpCode))
         }
     }
 
@@ -288,8 +345,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onResult: (Result<UserEntity>) -> Unit
     ) {
         viewModelScope.launch {
-            val result = repository.loginWithPassword(identifier, password)
-            onResult(result)
+            onResult(repository.loginWithPassword(identifier, password))
         }
     }
 
@@ -300,11 +356,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onResult: (Result<UserEntity>) -> Unit
     ) {
         viewModelScope.launch {
-            val result = repository.loginWithGoogleIdToken(idToken, isRegisterOnly, isLoginOnly)
-            if (result.isSuccess) {
-                syncUserProfile()
-            }
-            onResult(result)
+            onResult(repository.loginWithGoogleIdToken(idToken, isRegisterOnly, isLoginOnly))
         }
     }
 
@@ -313,11 +365,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onResult: (Result<UserEntity>) -> Unit
     ) {
         viewModelScope.launch {
-            val result = repository.loginWithClerk(clerkUser)
-            if (result.isSuccess) {
-                syncUserProfile()
-            }
-            onResult(result)
+            onResult(repository.loginWithClerk(clerkUser))
         }
     }
 
@@ -328,20 +376,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         oauthIsRegister = isRegister
     }
 
-    private val _oauthResultFlow = kotlinx.coroutines.flow.MutableSharedFlow<Result<UserEntity>>()
+    private val _oauthResultFlow = MutableSharedFlow<Result<UserEntity>>()
     val oauthResultFlow = _oauthResultFlow.asSharedFlow()
 
     fun handleOAuthAccessToken(accessToken: String) {
         viewModelScope.launch {
-            android.util.Log.i("MainViewModel", "Logging in with OAuth Access Token. RegisterOnly=$oauthIsRegister")
             val result = repository.loginWithSupabaseAccessToken(
                 accessToken = accessToken,
                 isRegisterOnly = oauthIsRegister,
                 isLoginOnly = !oauthIsRegister
             )
-            if (result.isSuccess) {
-                syncUserProfile()
-            }
             _oauthResultFlow.emit(result)
         }
     }
@@ -353,11 +397,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onResult: (Result<UserEntity>) -> Unit
     ) {
         viewModelScope.launch {
-            val result = repository.loginWithSupabaseAccessToken(accessToken, isRegisterOnly, isLoginOnly)
-            if (result.isSuccess) {
-                syncUserProfile()
-            }
-            onResult(result)
+            onResult(repository.loginWithSupabaseAccessToken(accessToken, isRegisterOnly, isLoginOnly))
         }
     }
 
@@ -368,8 +408,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onResult: (Result<Boolean>) -> Unit
     ) {
         viewModelScope.launch {
-            val result = repository.resetPassword(email, otpCode, newPassword)
-            onResult(result)
+            onResult(repository.resetPassword(email, otpCode, newPassword))
         }
     }
 
@@ -377,22 +416,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.logout()
             _activeInbox.value = null
-        }
-    }
-
-    fun makeMeAdmin(password: String, onResult: (Boolean) -> Unit) {
-        if (password == "admin123") {
-            val user = activeUser.value
-            if (user != null) {
-                viewModelScope.launch {
-                    repository.updateAdminPrivilege(user.id, true)
-                    onResult(true)
-                }
-            } else {
-                onResult(false)
-            }
-        } else {
-            onResult(false)
+            _selectedMessageDetail.value = null
         }
     }
 
@@ -408,7 +432,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteInbox(inboxId: String) {
         viewModelScope.launch {
             repository.deleteInbox(inboxId)
-            // If the deleted inbox was the active one, clear active selected or reset to first
             if (_activeInbox.value?.id == inboxId) {
                 val remaining = inboxes.value.filter { it.id != inboxId }
                 _activeInbox.value = remaining.firstOrNull()
@@ -416,42 +439,63 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun startBackgroundPollingLoop() {
+    /**
+     * Adaptive low-egress polling:
+     * - Only runs while app is in foreground AND user is actively viewing the Messages tab.
+     * - Fetches metadata-only incremental summaries (created_at > last_seen).
+     * - Backs off from 45s -> 90s -> 180s when no new emails arrive.
+     * - Skips completely when auto-sync is paused or Supabase circuit breaker is open.
+     */
+    private fun startAdaptiveForegroundPollingLoop() {
         pollingJob?.cancel()
         pollingJob = viewModelScope.launch {
-            var counter = 0
             while (true) {
-                delay(8000L)
+                delay(currentPollDelayMs)
                 val active = _activeInbox.value
-                if (active != null && _isOnline.value) {
-                    repository.fetchMessagesForInbox(active.id)
-                }
-                counter++
-                if (counter % 2 == 0) {
-                    syncUserProfile()
+                val shouldPoll = _isAppInForeground.value &&
+                    _currentTabIndex.value == 1 &&
+                    _isOnline.value &&
+                    !_isAutoSyncPaused.value &&
+                    !EgressMonitor.isCircuitOpen() &&
+                    active != null
+
+                if (shouldPoll && active != null) {
+                    val newCount = repository.fetchMessagesForInbox(active.id, force = false)
+                    currentPollDelayMs = if (newCount > 0) {
+                        BASE_POLL_INTERVAL_MS
+                    } else {
+                        (currentPollDelayMs * 2L).coerceAtMost(MAX_POLL_INTERVAL_MS)
+                    }
                 }
             }
         }
     }
 
-    // --- Admin Operations ---
-    fun fetchGlobalUsers() {
+    // --- Paginated Admin Operations (No full-table drains, debounced search) ---
+    fun fetchGlobalUsers(append: Boolean = false) {
         viewModelScope.launch {
-            val users = repository.searchUsers("")
-            _globalUsers.value = users
+            val targetPage = if (append) usersPage + 1 else 0
+            val page = repository.searchUsers(lastUserSearchQuery, page = targetPage)
+            usersPage = targetPage
+            _hasMoreGlobalUsers.value = page.size >= ADMIN_PAGE_SIZE
+            _globalUsers.value = if (append) (_globalUsers.value + page).distinctBy { it.id } else page
         }
     }
 
     fun searchGlobalUsers(query: String) {
-        viewModelScope.launch {
-            val users = repository.searchUsers(query)
-            _globalUsers.value = users
+        lastUserSearchQuery = query
+        userSearchDebounceJob?.cancel()
+        userSearchDebounceJob = viewModelScope.launch {
+            delay(500L) // Debounce keystrokes so typing does not fire 1 query per letter
+            usersPage = 0
+            val page = repository.searchUsers(query, page = 0)
+            _hasMoreGlobalUsers.value = page.size >= ADMIN_PAGE_SIZE
+            _globalUsers.value = page
         }
     }
 
     fun deleteUser(userId: String) {
         viewModelScope.launch {
-            // Since we can delete remotely, try deleting or filtering out
             _globalUsers.value = _globalUsers.value.filter { it.id != userId }
         }
     }
@@ -474,14 +518,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val success = repository.transferInbox(inboxId, targetUsername)
             if (success) {
-                // If the transferred inbox was active, clear it or reset to first
                 if (_activeInbox.value?.id == inboxId) {
                     val remaining = inboxes.value.filter { it.id != inboxId }
                     _activeInbox.value = remaining.firstOrNull()
                 }
                 onSuccess()
             } else {
-                onError("User with username '$targetUsername' not found or transfer failed.")
+                onError("User '$targetUsername' not found or transfer failed.")
             }
         }
     }
@@ -495,7 +538,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val success = repository.transferInboxByAddress(emailAddress, targetUsername)
             if (success) {
-                // If the transferred inbox was active, clear it or reset to first
                 val currentInboxes = inboxes.value
                 val matchedInbox = currentInboxes.find { it.emailAddress == emailAddress }
                 if (matchedInbox != null && _activeInbox.value?.id == matchedInbox.id) {
@@ -504,22 +546,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 onSuccess()
             } else {
-                onError("Mailbox '$emailAddress' or target user '$targetUsername' not found or transfer failed.")
+                onError("Mailbox '$emailAddress' or target user '$targetUsername' not found.")
             }
         }
     }
 
-    fun fetchGlobalInboxes() {
+    fun fetchGlobalInboxes(append: Boolean = false) {
         viewModelScope.launch {
-            val list = repository.getAllInboxesGlobal()
-            _globalInboxes.value = list
+            val targetPage = if (append) inboxesPage + 1 else 0
+            val page = repository.getAllInboxesGlobal(page = targetPage)
+            inboxesPage = targetPage
+            _hasMoreGlobalInboxes.value = page.size >= ADMIN_PAGE_SIZE
+            _globalInboxes.value = if (append) (_globalInboxes.value + page).distinctBy { it.id } else page
         }
     }
 
-    fun fetchGlobalMessages() {
+    fun fetchGlobalMessages(append: Boolean = false) {
         viewModelScope.launch {
-            val list = repository.getAllMessagesGlobal()
-            _globalMessages.value = list
+            val targetPage = if (append) messagesPage + 1 else 0
+            val page = repository.getAllMessagesGlobal(page = targetPage)
+            messagesPage = targetPage
+            _hasMoreGlobalMessages.value = page.size >= ADMIN_PAGE_SIZE
+            _globalMessages.value = if (append) (_globalMessages.value + page).distinctBy { it.id } else page
         }
     }
 
@@ -545,22 +593,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // --- Support Messages Operations ---
-
-    fun refreshSupportMessages() {
+    fun refreshSupportMessages(force: Boolean = false) {
         val user = activeUser.value ?: return
         viewModelScope.launch {
             if (_isOnline.value) {
-                repository.fetchSupportMessages(user.id)
+                repository.fetchSupportMessages(user.id, force = force)
             }
         }
     }
 
-    fun refreshAllSupportMessagesForAdmin() {
+    fun refreshAllSupportMessagesForAdmin(force: Boolean = false) {
         val user = activeUser.value
         if (user == null || !user.isAdmin) return
         viewModelScope.launch {
             if (_isOnline.value) {
-                repository.fetchAllSupportMessages()
+                repository.fetchAllSupportMessages(force = force)
             }
         }
     }
@@ -585,5 +632,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         pollingJob?.cancel()
+        userSearchDebounceJob?.cancel()
     }
 }

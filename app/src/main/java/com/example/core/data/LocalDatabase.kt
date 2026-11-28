@@ -51,6 +51,12 @@ interface InboxDao {
     @Query("SELECT * FROM inboxes WHERE userId = :userId ORDER BY createdAt DESC")
     fun getInboxesForUser(userId: String): Flow<List<InboxEntity>>
 
+    @Query("SELECT * FROM inboxes WHERE userId = :userId ORDER BY createdAt DESC")
+    suspend fun getInboxesForUserLocal(userId: String): List<InboxEntity>
+
+    @Query("SELECT MAX(createdAt) FROM inboxes WHERE userId = :userId")
+    suspend fun getLatestCreatedAtForUser(userId: String): String?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertInbox(inbox: InboxEntity)
 
@@ -81,11 +87,30 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE inboxId = :inboxId ORDER BY createdAt DESC")
     fun getMessagesForInbox(inboxId: String): Flow<List<MessageEntity>>
 
+    @Query("SELECT * FROM messages WHERE id = :messageId LIMIT 1")
+    suspend fun getMessageById(messageId: String): MessageEntity?
+
+    @Query("SELECT id FROM messages WHERE inboxId = :inboxId")
+    suspend fun getMessageIdsForInbox(inboxId: String): List<String>
+
+    @Query("SELECT MAX(createdAt) FROM messages WHERE inboxId = :inboxId")
+    suspend fun getLatestCreatedAtForInbox(inboxId: String): String?
+
+    @Query("SELECT MAX(createdAt) FROM messages WHERE inboxId IN (:inboxIds)")
+    suspend fun getLatestCreatedAtForInboxes(inboxIds: List<String>): String?
+
+    @Query("UPDATE messages SET htmlContent = :htmlContent WHERE id = :messageId")
+    suspend fun updateMessageBody(messageId: String, htmlContent: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessage(message: MessageEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessages(messages: List<MessageEntity>)
+
+    // Preserves already-downloaded htmlContent when syncing metadata-only summaries
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertMessageSummaries(messages: List<MessageEntity>)
 
     @Query("DELETE FROM messages WHERE inboxId = :inboxId")
     suspend fun deleteMessagesForInbox(inboxId: String)
@@ -110,6 +135,9 @@ interface SupportMessageDao {
 
     @Query("SELECT * FROM support_messages WHERE userId = :userId ORDER BY createdAt DESC")
     fun getSupportMessagesForUserFlow(userId: String): Flow<List<SupportMessageEntity>>
+
+    @Query("UPDATE support_messages SET replyText = :replyText, repliedAt = :repliedAt, isReplied = 1 WHERE id = :messageId")
+    suspend fun updateReplyLocal(messageId: String, replyText: String, repliedAt: String)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSupportMessages(messages: List<SupportMessageEntity>)

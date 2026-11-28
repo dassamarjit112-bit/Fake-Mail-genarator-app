@@ -43,6 +43,9 @@ fun AdminPanel(
     val globalUsers by viewModel.globalUsers.collectAsState()
     val globalInboxes by viewModel.globalInboxes.collectAsState()
     val globalMessages by viewModel.globalMessages.collectAsState()
+    val hasMoreUsers by viewModel.hasMoreGlobalUsers.collectAsState()
+    val hasMoreInboxes by viewModel.hasMoreGlobalInboxes.collectAsState()
+    val hasMoreMessages by viewModel.hasMoreGlobalMessages.collectAsState()
 
     var activeTab by remember { mutableIntStateOf(0) }
     
@@ -54,11 +57,14 @@ fun AdminPanel(
     // Dialog state for direct transfers
     var showTransferDialogForInbox by remember { mutableStateOf<InboxEntity?>(null) }
 
-    LaunchedEffect(Unit) {
-        viewModel.fetchGlobalUsers()
-        viewModel.fetchGlobalInboxes()
-        viewModel.fetchGlobalMessages()
-        viewModel.refreshAllSupportMessagesForAdmin()
+    // Lazy-load ONLY the currently opened Admin tab (25 rows/page) instead of draining all tables on mount
+    LaunchedEffect(activeTab) {
+        when (activeTab) {
+            0 -> if (globalUsers.isEmpty()) viewModel.fetchGlobalUsers(append = false)
+            2 -> if (globalInboxes.isEmpty()) viewModel.fetchGlobalInboxes(append = false)
+            3 -> if (globalMessages.isEmpty()) viewModel.fetchGlobalMessages(append = false)
+            4 -> viewModel.refreshAllSupportMessagesForAdmin(force = false)
+        }
     }
 
     Scaffold(
@@ -285,6 +291,8 @@ fun AdminPanel(
                     0 -> AdminAccountsTab(
                         users = globalUsers,
                         searchQuery = userSearchQuery,
+                        hasMore = hasMoreUsers,
+                        onLoadMore = { viewModel.fetchGlobalUsers(append = true) },
                         onSearchQueryChange = {
                             userSearchQuery = it
                             viewModel.searchGlobalUsers(it)
@@ -305,6 +313,8 @@ fun AdminPanel(
                         inboxes = globalInboxes,
                         users = globalUsers,
                         searchQuery = emailSearchQuery,
+                        hasMore = hasMoreInboxes,
+                        onLoadMore = { viewModel.fetchGlobalInboxes(append = true) },
                         onSearchQueryChange = { emailSearchQuery = it },
                         onTransferClick = { inbox ->
                             showTransferDialogForInbox = inbox
@@ -324,6 +334,8 @@ fun AdminPanel(
                         inboxes = globalInboxes,
                         users = globalUsers,
                         searchQuery = messageSearchQuery,
+                        hasMore = hasMoreMessages,
+                        onLoadMore = { viewModel.fetchGlobalMessages(append = true) },
                         onSearchQueryChange = { messageSearchQuery = it },
                         onTransferClick = { message ->
                             val associatedInbox = globalInboxes.find { it.id == message.inboxId }
@@ -407,8 +419,7 @@ fun AdminPanel(
                                     isTransferring = false
                                     showTransferDialogForInbox = null
                                     Toast.makeText(context, "Mailbox Transferred Successfully!", Toast.LENGTH_SHORT).show()
-                                    viewModel.fetchGlobalInboxes()
-                                    viewModel.fetchGlobalMessages()
+                                    viewModel.fetchGlobalInboxes(append = false)
                                 },
                                 onError = { error ->
                                     isTransferring = false
@@ -446,6 +457,8 @@ fun AdminPanel(
 fun AdminAccountsTab(
     users: List<UserEntity>,
     searchQuery: String,
+    hasMore: Boolean = false,
+    onLoadMore: () -> Unit = {},
     onSearchQueryChange: (String) -> Unit,
     onToggleAdmin: (String, Boolean) -> Unit,
     onDeleteUser: (String) -> Unit
@@ -562,6 +575,18 @@ fun AdminAccountsTab(
                 }
             }
         }
+
+        if (hasMore) {
+            item {
+                OutlinedButton(
+                    onClick = onLoadMore,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("Load More Users (25)", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
 }
 
@@ -636,8 +661,7 @@ fun AdminTransferTab(
                                     adminTransferEmail = ""
                                     adminTransferTargetUsername = ""
                                     Toast.makeText(context, "Admin Transfer Completed Successfully!", Toast.LENGTH_SHORT).show()
-                                    viewModel.fetchGlobalInboxes()
-                                    viewModel.fetchGlobalMessages()
+                                    viewModel.fetchGlobalInboxes(append = false)
                                 },
                                 onError = { error ->
                                     isExecuting = false
@@ -671,6 +695,8 @@ fun AdminEmailsTab(
     inboxes: List<InboxEntity>,
     users: List<UserEntity>,
     searchQuery: String,
+    hasMore: Boolean = false,
+    onLoadMore: () -> Unit = {},
     onSearchQueryChange: (String) -> Unit,
     onTransferClick: (InboxEntity) -> Unit,
     onDeleteClick: (String) -> Unit
@@ -796,6 +822,18 @@ fun AdminEmailsTab(
                 }
             }
         }
+
+        if (hasMore) {
+            item {
+                OutlinedButton(
+                    onClick = onLoadMore,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("Load More Mailboxes (25)", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
 }
 
@@ -805,6 +843,8 @@ fun AdminMessagesTab(
     inboxes: List<InboxEntity>,
     users: List<UserEntity>,
     searchQuery: String,
+    hasMore: Boolean = false,
+    onLoadMore: () -> Unit = {},
     onSearchQueryChange: (String) -> Unit,
     onTransferClick: (MessageEntity) -> Unit,
     onDeleteClick: (String) -> Unit
@@ -949,12 +989,17 @@ fun AdminMessagesTab(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     val plainBody = remember(message.htmlContent) {
-                        try {
-                            val unescaped = ensureUnescapedHtml(message.htmlContent ?: "")
-                            HtmlCompat.fromHtml(unescaped, HtmlCompat.FROM_HTML_MODE_LEGACY).toString()
-                                .replace('\n', ' ').trim()
-                        } catch (e: Exception) {
-                            message.htmlContent ?: ""
+                        val raw = message.htmlContent
+                        if (raw.isNullOrBlank()) {
+                            "Metadata summary (HTML body omitted to conserve egress)"
+                        } else {
+                            try {
+                                val unescaped = ensureUnescapedHtml(raw)
+                                HtmlCompat.fromHtml(unescaped, HtmlCompat.FROM_HTML_MODE_LEGACY).toString()
+                                    .replace('\n', ' ').trim()
+                            } catch (e: Exception) {
+                                raw
+                            }
                         }
                     }
                     Text(
@@ -976,6 +1021,18 @@ fun AdminMessagesTab(
                 }
             }
         }
+
+        if (hasMore) {
+            item {
+                OutlinedButton(
+                    onClick = onLoadMore,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("Load More Messages (25)", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
 }
 
@@ -991,10 +1048,6 @@ fun AdminSupportTab(
     var selectedMessageForReply by remember { mutableStateOf<com.example.core.data.SupportMessageEntity?>(null) }
     var replyText by remember { mutableStateOf("") }
     var isSendingReply by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        viewModel.refreshAllSupportMessagesForAdmin()
-    }
 
     Column(
         modifier = modifier

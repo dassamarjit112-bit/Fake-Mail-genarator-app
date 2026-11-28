@@ -1,4 +1,4 @@
-name: Build Signed Android App Bundle
+name: Build Signed Play Store AAB & APK
 
 on:
   push:
@@ -30,7 +30,18 @@ jobs:
           fi
           chmod +x gradlew
 
-      - name: Ensure Debug Keystore Fallback
+      - name: Inject Runtime Secrets into .env (Never Committed)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+        run: |
+          : > .env
+          if [ -n "$SUPABASE_URL" ]; then echo "SUPABASE_URL=$SUPABASE_URL" >> .env; fi
+          if [ -n "$SUPABASE_ANON_KEY" ]; then echo "SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY" >> .env; fi
+          if [ -n "$GOOGLE_CLIENT_ID" ]; then echo "GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID" >> .env; fi
+
+      - name: Ensure Debug Keystore Exists
         run: |
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
@@ -40,33 +51,40 @@ jobs:
             fi
           fi
 
-      - name: Decode Keystore File
+      - name: Decode Upload Signing Keystore from Secrets
         run: |
           KEY_DATA="${{ secrets.SIGNING_KEY || secrets.KEYSTORE_BASE64 }}"
-          if [ ! -z "$KEY_DATA" ]; then
+          if [ -n "$KEY_DATA" ]; then
             echo "$KEY_DATA" | base64 --decode > app/upload-key.jks
             cp app/upload-key.jks my-upload-key.jks
           else
-            echo "No SIGNING_KEY provided, using fallback debug keystore..."
-            cp debug.keystore app/upload-key.jks
-            cp debug.keystore my-upload-key.jks
+            echo "::warning::No SIGNING_KEY secret configured. Generating temporary local upload keystore for CI verification only — configure SIGNING_KEY before uploading to Play Store."
+            keytool -genkeypair -v -keystore app/upload-key.jks -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 10000 -alias upload -storepass android -keypass android -dname "CN=Mail Generator,O=App Release,C=US"
+            cp app/upload-key.jks my-upload-key.jks
           fi
 
-      - name: Build Release Bundle (.aab)
+      - name: Build Signed Release AAB and APK
         env:
           KEYSTORE_FILE: upload-key.jks
-          KEYSTORE_PATH: "${{ github.workspace }}/my-upload-key.jks"
+          KEYSTORE_PATH: "${{ github.workspace }}/app/upload-key.jks"
           KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD || secrets.STORE_PASSWORD || 'android' }}
           STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD || secrets.STORE_PASSWORD || 'android' }}
           RELEASE_KEY_ALIAS: ${{ secrets.ALIAS || secrets.KEY_ALIAS || 'upload' }}
           KEY_ALIAS: ${{ secrets.ALIAS || secrets.KEY_ALIAS || 'upload' }}
           RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'android' }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'android' }}
-        run: ./gradlew bundleRelease --no-daemon
+        run: ./gradlew assembleRelease bundleRelease --no-daemon
 
-      - name: Upload AAB Artifact
+      - name: Upload Play Store AAB Artifact
         uses: actions/upload-artifact@v4
         with:
           name: release-aab
           path: app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error

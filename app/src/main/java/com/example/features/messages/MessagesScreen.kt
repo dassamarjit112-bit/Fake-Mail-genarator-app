@@ -46,7 +46,8 @@ import androidx.core.text.HtmlCompat
 import com.example.core.data.MessageEntity
 import com.example.features.MainViewModel
 import com.example.core.utils.AppSoundPlayer
-import com.example.core.utils.HtmlUtils.ensureUnescapedHtml
+import com.example.core.utils.HtmlUtils
+import com.example.core.network.EgressMonitor
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
@@ -67,9 +68,12 @@ fun MessagesScreen(
     val messages by viewModel.messages.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     val totalMessages by viewModel.totalMessagesCount.collectAsState()
+    val selectedMessage by viewModel.selectedMessageDetail.collectAsState()
+    val isLoadingMessageBody by viewModel.isLoadingMessageBody.collectAsState()
+    val egressStats by viewModel.egressStats.collectAsState()
+    val isAutoSyncPaused by viewModel.isAutoSyncPaused.collectAsState()
 
     var showEmailPopup by remember { mutableStateOf(false) }
-    var selectedMessage by remember { mutableStateOf<MessageEntity?>(null) }
 
     if (showEmailPopup) {
         val allMsgs by viewModel.allMessagesList.collectAsState()
@@ -131,7 +135,6 @@ fun MessagesScreen(
                                     .fillMaxWidth()
                                     .clickable {
                                         viewModel.selectInbox(inbox)
-                                        viewModel.refreshInboxMessages() // Dynamic sync
                                         showEmailPopup = false
                                         AppSoundPlayer.playTap()
                                         Toast.makeText(context, "Opened ${inbox.emailAddress}", Toast.LENGTH_SHORT).show()
@@ -269,6 +272,40 @@ fun MessagesScreen(
                 .padding(innerPadding)
                 .background(MaterialTheme.colorScheme.background)
         ) {
+            if (egressStats.isCircuitOpen || isAutoSyncPaused) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                    ),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (egressStats.isCircuitOpen) {
+                                "Sync paused: ${egressStats.lastStatusNote}"
+                            } else {
+                                "Auto-sync paused (Egress Saver active)"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { viewModel.resumeSupabaseNow() }) {
+                            Text("Resume", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
             // Active Mail Banner Indicator
             activeInbox?.let { inbox ->
                 Card(
@@ -426,7 +463,7 @@ fun MessagesScreen(
                             message = message,
                             index = index,
                             onClick = {
-                                selectedMessage = message
+                                viewModel.openMessage(message)
                                 AppSoundPlayer.playTap()
                             }
                         )
@@ -436,12 +473,13 @@ fun MessagesScreen(
         }
     }
 
-    // Full-screen / Rich HTML Email Dialog Reader
+    // Full-screen / Sandboxed Rich HTML Email Dialog Reader (loads html_content on demand)
     selectedMessage?.let { message ->
         EmailDetailDialog(
             message = message,
+            isLoadingBody = isLoadingMessageBody,
             onDismiss = {
-                selectedMessage = null
+                viewModel.closeMessage()
                 AppSoundPlayer.playTap()
             }
         )
@@ -518,9 +556,14 @@ fun MessageItem(
             Spacer(modifier = Modifier.height(6.dp))
 
             val snippetText = remember(message.htmlContent) {
-                val unescaped = ensureUnescapedHtml(message.htmlContent ?: "")
-                val parsed = HtmlCompat.fromHtml(unescaped, HtmlCompat.FROM_HTML_MODE_LEGACY).toString()
-                parsed.replace('\n', ' ').trim()
+                val raw = message.htmlContent
+                if (raw.isNullOrBlank()) {
+                    "Tap to load message content"
+                } else {
+                    val unescaped = HtmlUtils.ensureUnescapedHtml(raw)
+                    val parsed = HtmlCompat.fromHtml(unescaped, HtmlCompat.FROM_HTML_MODE_LEGACY).toString()
+                    parsed.replace('\n', ' ').trim().ifBlank { "Tap to load message content" }
+                }
             }
 
             Text(
@@ -539,7 +582,8 @@ fun openHtmlInBrowser(context: Context, htmlContent: String, subject: String) {
         val cacheDir = context.cacheDir
         val safeSubject = subject.replace(Regex("[^a-zA-Z0-9]"), "_").take(30)
         val tempFile = File(cacheDir, "email_${safeSubject}_${System.currentTimeMillis()}.html")
-        tempFile.writeText(ensureUnescapedHtml(htmlContent))
+        // Sanitize untrusted email HTML before exporting to browser
+        tempFile.writeText(HtmlUtils.sanitizeEmailHtml(htmlContent, allowRemoteImages = false))
 
         val authority = "${context.packageName}.fileprovider"
         val uri = FileProvider.getUriForFile(context, authority, tempFile)
@@ -558,10 +602,12 @@ fun openHtmlInBrowser(context: Context, htmlContent: String, subject: String) {
 @Composable
 fun EmailDetailDialog(
     message: MessageEntity,
+    isLoadingBody: Boolean = false,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    var viewMode by remember { mutableStateOf("rich") } // Default to "rich" for premium HTML/CSS rendering
+    var viewMode by remember { mutableStateOf("rich") }
+    var loadRemoteImages by remember { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -767,7 +813,22 @@ fun EmailDetailDialog(
                         .background(Color.White)
                         .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(24.dp))
                 ) {
-                    if (viewMode == "standard") {
+                    if (isLoadingBody) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text(
+                                    text = "Loading email body...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.DarkGray
+                                )
+                            }
+                        }
+                    } else if (viewMode == "standard") {
                         // Standard Parsed Html Flow (Scrollable Box)
                         Box(
                             modifier = Modifier
@@ -776,9 +837,9 @@ fun EmailDetailDialog(
                                 .padding(16.dp)
                         ) {
                             val htmlSpanned = remember(message.htmlContent) {
-                                val unescaped = ensureUnescapedHtml(message.htmlContent ?: "No Content")
+                                val sanitized = HtmlUtils.sanitizeEmailHtml(message.htmlContent ?: "No Content")
                                 HtmlCompat.fromHtml(
-                                    unescaped,
+                                    sanitized,
                                     HtmlCompat.FROM_HTML_MODE_COMPACT
                                 )
                             }
@@ -798,50 +859,79 @@ fun EmailDetailDialog(
                             )
                         }
                     } else {
-                        // Full Rich HTML WebView Render
-                        AndroidView(
-                            factory = { ctx ->
-                                WebView(ctx).apply {
-                                    webViewClient = object : WebViewClient() {
-                                        private fun openExternal(url: String?): Boolean {
-                                            if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
-                                                try {
-                                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                                                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                                                    }
-                                                    ctx.startActivity(intent)
-                                                    return true
-                                                } catch (e: Exception) {
-                                                    // Fallback
-                                                }
-                                            }
-                                            return false
-                                        }
-
-                                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                            return openExternal(request?.url?.toString())
-                                        }
-
-                                        @Deprecated("Deprecated in Java")
-                                        override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
-                                            return openExternal(url)
-                                        }
-                                    }
-                                    settings.apply {
-                                        javaScriptEnabled = true
-                                        useWideViewPort = true
-                                        loadWithOverviewMode = true
-                                        domStorageEnabled = true
-                                        defaultTextEncodingName = "UTF-8"
+                        // Sandboxed Rich HTML WebView Render (JS disabled, file access disabled, sanitized HTML)
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (!loadRemoteImages) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(Color(0xFFF3F4F6))
+                                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Remote images blocked for privacy",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF4B5563)
+                                    )
+                                    TextButton(onClick = { loadRemoteImages = true }) {
+                                        Text("Load Images", fontSize = 12.sp)
                                     }
                                 }
-                            },
-                            update = { webView ->
-                                val unescaped = ensureUnescapedHtml(message.htmlContent ?: "No Content")
-                                webView.loadDataWithBaseURL(null, unescaped, "text/html", "UTF-8", null)
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
+                            }
+                            AndroidView(
+                                factory = { ctx ->
+                                    WebView(ctx).apply {
+                                        webViewClient = object : WebViewClient() {
+                                            private fun openExternal(url: String?): Boolean {
+                                                if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
+                                                    try {
+                                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                                        }
+                                                        ctx.startActivity(intent)
+                                                    } catch (_: Exception) {
+                                                        // Ignore unresolvable external links
+                                                    }
+                                                }
+                                                // Block all in-WebView navigation including javascript:/data:/file: schemes
+                                                return true
+                                            }
+
+                                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                                return openExternal(request?.url?.toString())
+                                            }
+
+                                            @Deprecated("Deprecated in Java")
+                                            override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                                                return openExternal(url)
+                                            }
+                                        }
+                                        settings.apply {
+                                            javaScriptEnabled = false
+                                            domStorageEnabled = false
+                                            allowFileAccess = false
+                                            allowContentAccess = false
+                                            useWideViewPort = true
+                                            loadWithOverviewMode = true
+                                            defaultTextEncodingName = "UTF-8"
+                                        }
+                                    }
+                                },
+                                update = { webView ->
+                                    webView.settings.blockNetworkLoads = !loadRemoteImages
+                                    val sanitized = HtmlUtils.sanitizeEmailHtml(
+                                        message.htmlContent ?: "No Content",
+                                        allowRemoteImages = loadRemoteImages
+                                    )
+                                    webView.loadDataWithBaseURL(null, sanitized, "text/html", "UTF-8", null)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                            )
+                        }
                     }
                 }
             }

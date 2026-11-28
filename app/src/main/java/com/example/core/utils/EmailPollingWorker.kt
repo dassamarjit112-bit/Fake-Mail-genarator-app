@@ -14,8 +14,7 @@ import androidx.work.WorkerParameters
 import com.example.MainActivity
 import com.example.core.data.AppDatabase
 import com.example.core.data.MailRepository
-import com.example.core.data.MessageEntity
-import com.example.core.network.SupabaseApi
+import com.example.core.network.EgressMonitor
 
 class EmailPollingWorker(
     private val context: Context,
@@ -23,103 +22,69 @@ class EmailPollingWorker(
 ) : CoroutineWorker(context, workerParams) {
 
     override suspend fun doWork(): Result {
-        Log.d("EmailPollingWorker", "Background email polling and keep-alive started...")
+        Log.d("EmailPollingWorker", "Low-egress background email check started...")
 
         try {
+            if (!NetworkUtils.isNetworkAvailable(context)) {
+                Log.d("EmailPollingWorker", "Device offline. Skipping background check.")
+                return Result.success()
+            }
+
+            if (EgressMonitor.isCircuitOpen()) {
+                Log.w("EmailPollingWorker", "Supabase circuit breaker is open. Skipping background check.")
+                return Result.success()
+            }
+
             val database = AppDatabase.getDatabase(context)
             val repository = MailRepository(context, database)
 
-            // 1. Supabase Always-Active Keep Alive Ping
-            val config = repository.getSupabaseConfig()
-            if (config.isSupabaseEnabled && config.url.isNotBlank() && config.anonKey.isNotBlank()) {
-                try {
-                    val api = SupabaseApi.createService(config.url)
-                    // Call a lightweight query to keep the Supabase PostgreSQL active
-                    api.getUser(
-                        deviceToken = "eq.supabase_keep_alive_ping",
-                        apiKey = config.anonKey,
-                        authHeader = "Bearer ${config.anonKey}"
-                    )
-                    Log.i("EmailPollingWorker", "Supabase keep-alive ping successful.")
-                } catch (e: Exception) {
-                    Log.e("EmailPollingWorker", "Supabase keep-alive ping failed: ${e.localizedMessage}")
-                }
+            if (repository.isAutoSyncPaused()) {
+                Log.d("EmailPollingWorker", "Auto-sync paused by user. Skipping background check.")
+                return Result.success()
             }
 
-            // 2. Active User Check
+            // Skip network traffic completely when logged out (no synthetic keep-alive ping!)
             val activeUser = database.userDao().getActiveUser()
             if (activeUser == null) {
-                Log.d("EmailPollingWorker", "No active user logged in. Skipping inbox polling.")
+                Log.d("EmailPollingWorker", "No active user logged in. Skipping background check.")
                 return Result.success()
             }
 
-            // 3. Sync and Poll Inboxes
-            val inboxes = database.inboxDao().getAllInboxesLocal()
+            val config = repository.getSupabaseConfig()
+            if (!config.isSupabaseEnabled || config.url.isBlank() || config.anonKey.isBlank()) {
+                return Result.success()
+            }
+
+            // Only poll inboxes belonging to the active user (capped to 25 most recent)
+            val inboxes = database.inboxDao().getInboxesForUserLocal(activeUser.id).take(25)
             if (inboxes.isEmpty()) {
-                Log.d("EmailPollingWorker", "No active temporary mailboxes found to poll.")
                 return Result.success()
             }
 
-            // Check online state before background polling
-            val isOnline = com.example.core.utils.NetworkUtils.isNetworkAvailable(context)
-            if (!isOnline) {
-                Log.d("EmailPollingWorker", "Device is offline. Skipping background polling.")
+            // Single batched, incremental, metadata-only PostgREST query for ALL inboxes at once
+            val newMessages = repository.fetchNewMessageSummariesBatch(inboxes.map { it.id })
+            if (newMessages.isEmpty()) {
                 return Result.success()
             }
 
-            if (config.isSupabaseEnabled) {
-                // Poll each inbox from Supabase
-                for (inbox in inboxes) {
-                    try {
-                        // Gather list of existing messages before syncing
-                        val existingMessageIds = database.messageDao()
-                            .getAllMessagesLocal()
-                            .filter { it.inboxId == inbox.id }
-                            .map { it.id }
-                            .toSet()
-
-                        // Sync messages from Supabase
-                        repository.fetchMessagesForInbox(inbox.id)
-
-                        // Inspect newly loaded messages
-                        val currentMessages = database.messageDao()
-                            .getAllMessagesLocal()
-                            .filter { it.inboxId == inbox.id }
-
-                        val newMessages = currentMessages.filter { it.id !in existingMessageIds }
-
-                        if (existingMessageIds.isNotEmpty()) {
-                            for (msg in newMessages) {
-                                val plainPreview = stripHtml(msg.htmlContent)
-                                showEmailNotification(
-                                    inboxId = inbox.id,
-                                    inboxAddress = inbox.emailAddress,
-                                    sender = msg.sender ?: "Unknown Sender",
-                                    subject = msg.subject ?: "No Subject",
-                                    contentPreview = plainPreview,
-                                    msgId = msg.id.hashCode()
-                                )
-                            }
-                        }
-                    } catch (e: Exception) {
-                        Log.e("EmailPollingWorker", "Failed to sync inbox ${inbox.emailAddress}: ${e.localizedMessage}")
-                    }
-                }
+            val inboxById = inboxes.associateBy { it.id }
+            for (msg in newMessages.take(5)) {
+                val inbox = inboxById[msg.inboxId] ?: continue
+                showEmailNotification(
+                    inboxId = inbox.id,
+                    inboxAddress = inbox.emailAddress,
+                    sender = msg.sender ?: "Unknown Sender",
+                    subject = msg.subject ?: "No Subject",
+                    msgId = msg.id.hashCode()
+                )
             }
-
         } catch (e: Exception) {
-            Log.e("EmailPollingWorker", "Uncaught error during worker execution: ${e.localizedMessage}")
-            return Result.retry()
+            Log.e("EmailPollingWorker", "Background check error: ${e.localizedMessage}")
+            // Do not blindly retry on quota/network errors to avoid retry storms
+            return Result.success()
         }
 
         return Result.success()
-    }
-
-    private fun stripHtml(html: String?): String {
-        if (html.isNullOrBlank()) return "No content preview available."
-        val regex = Regex("<[^>]*>")
-        val cleaned = html.replace(regex, " ").replace(Regex("\\s+"), " ").trim()
-        return if (cleaned.length > 120) cleaned.substring(0, 120) + "..." else cleaned
     }
 
     private fun showEmailNotification(
@@ -127,10 +92,8 @@ class EmailPollingWorker(
         inboxAddress: String,
         sender: String,
         subject: String,
-        contentPreview: String,
         msgId: Int
     ) {
-        // Ensure channel is created before dispatching
         createNotificationChannel()
 
         val intent = Intent(context, MainActivity::class.java).apply {
@@ -139,35 +102,32 @@ class EmailPollingWorker(
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
-            0,
+            msgId,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_chat) // Clean system fallback icon
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle(sender)
             .setContentText(subject)
             .setStyle(
                 NotificationCompat.BigTextStyle()
                     .setBigContentTitle(sender)
                     .setSummaryText(inboxAddress)
-                    .bigText("Subject: $subject\n\n$contentPreview")
+                    .bigText("Subject: $subject\nTap to load email content.")
             )
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(NotificationCompat.CATEGORY_EMAIL)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
             .build()
 
         try {
-            // Respect notification permission check
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val permission = android.Manifest.permission.POST_NOTIFICATIONS
                 if (context.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
                     NotificationManagerCompat.from(context).notify(msgId, notification)
-                } else {
-                    Log.w("EmailPollingWorker", "Notification permission was not granted; skipping notification.")
                 }
             } else {
                 NotificationManagerCompat.from(context).notify(msgId, notification)
@@ -181,12 +141,12 @@ class EmailPollingWorker(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val name = "New Email Alerts"
             val descriptionText = "Notifies you when secure temporary emails arrive."
-            val importance = NotificationManager.IMPORTANCE_HIGH
+            val importance = NotificationManager.IMPORTANCE_DEFAULT
             val channel = NotificationChannel(CHANNEL_ID, name, importance).apply {
                 description = descriptionText
                 enableVibration(true)
             }
-            val notificationManager: NotificationManager =
+            val notificationManager =
                 context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             notificationManager.createNotificationChannel(channel)
         }

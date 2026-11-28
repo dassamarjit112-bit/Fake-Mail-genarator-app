@@ -56,14 +56,9 @@ fun AccountScreen(
         }
     }
 
+    // Sync profile at most once per 10-minute cooldown when opening Account tab
     LaunchedEffect(Unit) {
-        viewModel.syncUserProfile()
-    }
-
-    LaunchedEffect(showAdminPanel) {
-        if (!showAdminPanel) {
-            viewModel.syncUserProfile()
-        }
+        viewModel.syncUserProfile(force = false)
     }
 
 
@@ -167,6 +162,189 @@ fun AccountScreen(
                         onCheckedChange = { viewModel.toggleDarkMode() },
                         modifier = Modifier.testTag("dark_mode_switch")
                     )
+                }
+            }
+
+            // Supabase Egress Saver & Bandwidth Monitor Card
+            val egressStats by viewModel.egressStats.collectAsState()
+            val isAutoSyncPaused by viewModel.isAutoSyncPaused.collectAsState()
+            var showUsageLog by remember { mutableStateOf(false) }
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f), RoundedCornerShape(28.dp)),
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "EGRESS SAVER & SYNC",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Text(
+                                text = if (isAutoSyncPaused) "Auto-Sync Paused (Manual Only)" else "Low-Egress Mode Active",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Switch(
+                            checked = !isAutoSyncPaused,
+                            onCheckedChange = { viewModel.toggleAutoSyncPaused() },
+                            modifier = Modifier.testTag("auto_sync_switch")
+                        )
+                    }
+
+                    Text(
+                        text = "Session Egress: ${com.example.core.network.EgressMonitor.formatBytes(egressStats.totalResponseBytes)}  •  Upload: ${com.example.core.network.EgressMonitor.formatBytes(egressStats.totalRequestBytes)}\nRequests: ${egressStats.totalRequests} (DB ${egressStats.postgrestRequests} / Auth ${egressStats.authRequests} / Paused ${egressStats.blockedByCircuitBreaker})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontFamily = FontFamily.Monospace
+                    )
+
+                    Text(
+                        text = "Status: ${egressStats.lastStatusNote}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (egressStats.isCircuitOpen) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { showUsageLog = !showUsageLog },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("toggle_usage_log_button")
+                        ) {
+                            Icon(
+                                imageVector = if (showUsageLog) Icons.Default.ExpandLess else Icons.Default.Assessment,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (showUsageLog) "Hide Usage Log" else "Usage Log (${egressStats.recentLogs.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.resetEgressStats() },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("reset_egress_stats_button")
+                        ) {
+                            Text(
+                                text = "Reset",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(visible = showUsageLog) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (egressStats.topEndpoints.isNotEmpty()) {
+                                Text(
+                                    text = "TOP ENDPOINTS BY EGRESS",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                egressStats.topEndpoints.forEach { (endpoint, bytes) ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = endpoint,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = com.example.core.network.EgressMonitor.formatBytes(bytes),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(vertical = 4.dp),
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                                )
+                            }
+
+                            Text(
+                                text = "RECENT SANITIZED REQUESTS",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            if (egressStats.recentLogs.isEmpty()) {
+                                Text(
+                                    text = "No network requests recorded in this session yet.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                egressStats.recentLogs.take(10).forEach { entry ->
+                                    Text(
+                                        text = "${entry.timestampLabel} [${entry.category}] ${entry.method} ${entry.endpoint} -> ${entry.statusCode} (${com.example.core.network.EgressMonitor.formatBytes(entry.responseBytes)}, ${entry.durationMs}ms)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        color = if (entry.statusCode >= 400 || entry.statusCode <= 0) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (egressStats.isCircuitOpen) {
+                        Button(
+                            onClick = { viewModel.resumeSupabaseNow() },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("retry_supabase_button")
+                        ) {
+                            Text("Retry Supabase Connection Now", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
 
@@ -632,7 +810,6 @@ fun AccountScreen(
                                                     isSendingSupport = false
                                                     if (success) {
                                                         supportMessageText = ""
-                                                        viewModel.refreshSupportMessages()
                                                         Toast.makeText(context, "Support message sent!", Toast.LENGTH_SHORT).show()
                                                     } else {
                                                         Toast.makeText(context, "Failed to send message. Stored locally.", Toast.LENGTH_SHORT).show()
